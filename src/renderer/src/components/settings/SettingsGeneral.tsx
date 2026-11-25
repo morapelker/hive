@@ -97,6 +97,7 @@ export function SettingsGeneral(): React.JSX.Element {
     automaticallyCreateTicket,
     showMergedColumn,
     nestDocumentRunTickets,
+    sortNeedsAnswerFirst,
     cleanFinishedTicketWorktrees,
     vimModeEnabled,
     ticketAutocompleteEnabled,
@@ -461,6 +462,35 @@ export function SettingsGeneral(): React.JSX.Element {
             className={cn(
               'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
               showMergedColumn ? 'translate-x-4' : 'translate-x-0'
+            )}
+          />
+        </button>
+      </div>
+
+      {/* Tickets that wait on an answer, first in a sorted In Progress column */}
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <label className="text-sm font-medium">Sort order</label>
+          <p className="text-xs text-muted-foreground">
+            When In Progress is sorted, show the tickets that need an answer from you first,
+            above everything else, orchestrators included. A ticket goes back to its usual
+            place once it no longer needs one.
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-checked={sortNeedsAnswerFirst}
+          onClick={() => updateSetting('sortNeedsAnswerFirst', !sortNeedsAnswerFirst)}
+          className={cn(
+            'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
+            sortNeedsAnswerFirst ? 'bg-primary' : 'bg-muted'
+          )}
+          data-testid="sort-needs-answer-first-toggle"
+        >
+          <span
+            className={cn(
+              'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
+              sortNeedsAnswerFirst ? 'translate-x-4' : 'translate-x-0'
             )}
           />
         </button>

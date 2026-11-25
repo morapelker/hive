@@ -175,6 +175,12 @@ export interface AppSettings {
    */
   nestDocumentRunTickets: boolean
   /**
+   * "Sort order": in an In Progress column sorted by latest transition, list the tickets that
+   * wait on an answer from the user first, above every other ticket (orchestrators included).
+   * Off, the column is sorted by transition alone, orchestrators on top.
+   */
+  sortNeedsAnswerFirst: boolean
+  /**
    * Once an orchestrator (a run made from a document or from board tickets) is finished with a
    * ticket — merged, the document updated, sitting in Merged — clean its worktree of what git
    * does not track (dependencies, build output; env files stay). Once per ticket.
@@ -382,6 +388,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   automaticallyCreateTicket: false,
   showMergedColumn: false,
   nestDocumentRunTickets: false,
+  sortNeedsAnswerFirst: true,
   cleanFinishedTicketWorktrees: true,
   defaultEditor: 'vscode',
   customEditorCommand: '',
@@ -640,6 +647,7 @@ function extractSettings(state: SettingsState): AppSettings {
     automaticallyCreateTicket: state.automaticallyCreateTicket,
     showMergedColumn: state.showMergedColumn,
     nestDocumentRunTickets: state.nestDocumentRunTickets,
+    sortNeedsAnswerFirst: state.sortNeedsAnswerFirst,
     cleanFinishedTicketWorktrees: state.cleanFinishedTicketWorktrees,
     defaultEditor: state.defaultEditor,
     customEditorCommand: state.customEditorCommand,
@@ -1077,6 +1085,7 @@ export const useSettingsStore = create<SettingsState>()(
         automaticallyCreateTicket: state.automaticallyCreateTicket,
         showMergedColumn: state.showMergedColumn,
         nestDocumentRunTickets: state.nestDocumentRunTickets,
+        sortNeedsAnswerFirst: state.sortNeedsAnswerFirst,
         cleanFinishedTicketWorktrees: state.cleanFinishedTicketWorktrees,
         defaultEditor: state.defaultEditor,
         customEditorCommand: state.customEditorCommand,
