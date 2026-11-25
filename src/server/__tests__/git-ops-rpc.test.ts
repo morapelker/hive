@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeDesktopCommandResult, type DesktopCommandRequest } from '@shared/desktop-command'
 import { cleanupBranchWatchers } from '../../main/services/branch-watcher'
 import { cleanupWorktreeWatchers } from '../../main/services/worktree-watcher'
@@ -418,6 +418,123 @@ describe('git ops RPC domain', () => {
     expect(readFileSync(join(dir, 'tracked.txt'), 'utf8')).toBe('updated\n')
   })
 
+  // Each test builds a remote, a seed and a clone and pulls twice: room for a busy machine.
+  describe('pull on a repository with no pull strategy', { timeout: 30_000 }, () => {
+    const savedEnv = {
+      GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+      GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM
+    }
+
+    // The developer's own gitconfig may already hold a pull.rebase: these repositories must
+    // see none, as a fresh machine's would.
+    beforeEach(() => {
+      const emptyConfig = join(makeTempDir(), 'gitconfig')
+      writeFileSync(emptyConfig, '')
+      process.env.GIT_CONFIG_GLOBAL = emptyConfig
+      process.env.GIT_CONFIG_NOSYSTEM = '1'
+    })
+
+    afterEach(() => {
+      for (const [name, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    })
+
+    const configOf = (cwd: string, name: string): string => {
+      try {
+        return execFileSync('git', ['config', '--get', name], { cwd, encoding: 'utf8' }).trim()
+      } catch {
+        return ''
+      }
+    }
+
+    const commitFile = (cwd: string, file: string, content: string): void => {
+      writeFileSync(join(cwd, file), content)
+      git(cwd, ['add', file])
+      git(cwd, ['commit', '-m', `${file}: ${content.trim()}`])
+    }
+
+    /** A clone whose main and origin/main each hold a commit the other lacks, in different files. */
+    const divergedClone = (): string => {
+      const remoteDir = makeTempDir()
+      const seedDir = makeTempDir()
+      const dir = makeTempDir()
+      git(remoteDir, ['init', '--bare'])
+      git(seedDir, ['init'])
+      git(seedDir, ['config', 'user.email', 'hive@example.test'])
+      git(seedDir, ['config', 'user.name', 'Hive Test'])
+      commitFile(seedDir, 'tracked.txt', 'original\n')
+      git(seedDir, ['branch', '-M', 'main'])
+      git(seedDir, ['remote', 'add', 'origin', remoteDir])
+      git(seedDir, ['push', '-u', 'origin', 'main'])
+      git(remoteDir, ['symbolic-ref', 'HEAD', 'refs/heads/main'])
+      rmSync(dir, { recursive: true, force: true })
+      execFileSync('git', ['clone', remoteDir, dir], { stdio: 'ignore' })
+      git(dir, ['config', 'user.email', 'hive@example.test'])
+      git(dir, ['config', 'user.name', 'Hive Test'])
+      commitFile(seedDir, 'tracked.txt', 'updated on origin\n')
+      git(seedDir, ['push', 'origin', 'main'])
+      commitFile(dir, 'local.txt', 'local work\n')
+      return dir
+    }
+
+    it('reports the refusal as a missing pull strategy and leaves the config alone', async () => {
+      const dir = divergedClone()
+
+      const result = await Effect.runPromise(makeLiveGitOpsRpcService().pull(dir))
+
+      expect(result).toEqual({
+        success: false,
+        needsPullStrategy: true,
+        error: expect.stringMatching(/need to specify how to reconcile divergent branches/i)
+      })
+      expect(configOf(dir, 'pull.rebase')).toBe('')
+      expect(readFileSync(join(dir, 'tracked.txt'), 'utf8')).toBe('original\n')
+    })
+
+    it('asked to, sets pull.rebase false and pulls again', async () => {
+      const dir = divergedClone()
+
+      const result = await Effect.runPromise(
+        makeLiveGitOpsRpcService().pull(dir, undefined, undefined, undefined, true)
+      )
+
+      expect(result).toEqual({ success: true, updated: true })
+      expect(configOf(dir, 'pull.rebase')).toBe('false')
+      expect(readFileSync(join(dir, 'tracked.txt'), 'utf8')).toBe('updated on origin\n')
+      expect(readFileSync(join(dir, 'local.txt'), 'utf8')).toBe('local work\n')
+
+      // Set once, the next pull needs no help.
+      const again = await Effect.runPromise(makeLiveGitOpsRpcService().pull(dir))
+      expect(again).toEqual({ success: true, updated: false })
+    })
+
+    it('asked to, still leaves the config alone when the pull needs nothing', async () => {
+      const dir = divergedClone()
+      git(dir, ['reset', '--hard', 'HEAD~1'])
+
+      const result = await Effect.runPromise(
+        makeLiveGitOpsRpcService().pull(dir, undefined, undefined, undefined, true)
+      )
+
+      expect(result).toEqual({ success: true, updated: true })
+      expect(configOf(dir, 'pull.rebase')).toBe('')
+    })
+
+    it('does not take another failure for a missing pull strategy', async () => {
+      const dir = divergedClone()
+
+      const result = await Effect.runPromise(
+        makeLiveGitOpsRpcService().pull(dir, 'origin', 'no-such-branch', undefined, true)
+      )
+
+      expect(result.success).toBe(false)
+      expect(result.needsPullStrategy).toBeUndefined()
+      expect(configOf(dir, 'pull.rebase')).toBe('')
+    })
+  })
+
   describe('syncBranchWithOrigin', () => {
     const revParse = (cwd: string, ref: string): string =>
       execFileSync('git', ['rev-parse', ref], { cwd, encoding: 'utf8' }).trim()
@@ -435,8 +552,8 @@ describe('git ops RPC domain', () => {
       const dir = makeTempDir()
       git(remoteDir, ['init', '--bare'])
       git(seedDir, ['init'])
-      git(seedDir, ['config', 'user.email', 'tedooo-code@example.test'])
-      git(seedDir, ['config', 'user.name', 'Tedooo Code Test'])
+      git(seedDir, ['config', 'user.email', 'hive@example.test'])
+      git(seedDir, ['config', 'user.name', 'Hive Test'])
       commit(seedDir, 'original\n')
       git(seedDir, ['branch', '-M', 'main'])
       git(seedDir, ['remote', 'add', 'origin', remoteDir])
@@ -444,8 +561,8 @@ describe('git ops RPC domain', () => {
       git(remoteDir, ['symbolic-ref', 'HEAD', 'refs/heads/main'])
       rmSync(dir, { recursive: true, force: true })
       execFileSync('git', ['clone', remoteDir, dir], { stdio: 'ignore' })
-      git(dir, ['config', 'user.email', 'tedooo-code@example.test'])
-      git(dir, ['config', 'user.name', 'Tedooo Code Test'])
+      git(dir, ['config', 'user.email', 'hive@example.test'])
+      git(dir, ['config', 'user.name', 'Hive Test'])
       commit(seedDir, 'merged on origin\n')
       git(seedDir, ['push', 'origin', 'main'])
       return { dir, seedDir, originHead: revParse(seedDir, 'HEAD') }
@@ -584,8 +701,8 @@ describe('git ops RPC domain', () => {
     it('does nothing without an origin', async () => {
       const dir = makeTempDir()
       git(dir, ['init'])
-      git(dir, ['config', 'user.email', 'tedooo-code@example.test'])
-      git(dir, ['config', 'user.name', 'Tedooo Code Test'])
+      git(dir, ['config', 'user.email', 'hive@example.test'])
+      git(dir, ['config', 'user.name', 'Hive Test'])
       commit(dir, 'original\n')
       git(dir, ['branch', '-M', 'main'])
 

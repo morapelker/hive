@@ -1061,7 +1061,7 @@ function getShortcutHandlers(
           .then((result) => {
             if (result.success) {
               toast.success('Pulled successfully')
-            } else {
+            } else if (!result.cancelled) {
               toast.error(result.error || 'Failed to pull')
             }
           })
@@ -1339,7 +1339,7 @@ function useMenuActionListeners(): void {
         .then((result) => {
           if (result.success) {
             toast.success('Pulled successfully')
-          } else {
+          } else if (!result.cancelled) {
             toast.error(result.error || 'Failed to pull')
           }
         })

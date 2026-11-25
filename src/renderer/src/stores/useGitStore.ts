@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import { detectForge, type GitForge } from '@shared/git-forge'
 import { useWorktreeStore } from './useWorktreeStore'
 import { useKanbanStore } from './useKanbanStore'
+import { useSettingsStore } from './useSettingsStore'
+import { usePullStrategyPromptStore } from './usePullStrategyPromptStore'
 import { dbApi } from '@/api/db-api'
 import { gitApi } from '@/api/git-api'
 import { kanbanApi } from '@/api/kanban-api'
@@ -156,12 +158,18 @@ interface GitStoreState {
     branch?: string,
     force?: boolean
   ) => Promise<{ success: boolean; error?: string }>
+  /**
+   * Pulls, and sees a repository through its missing pull strategy: when git refuses for want
+   * of one, the pull-setup dialog offers to set it (`git config pull.rebase false`) and the
+   * pull is made again, or it is set without asking when that choice was remembered.
+   * `cancelled`: the user left the dialog, so the failure needs no telling.
+   */
   pull: (
     worktreePath: string,
     remote?: string,
     branch?: string,
     rebase?: boolean
-  ) => Promise<{ success: boolean; error?: string }>
+  ) => Promise<{ success: boolean; error?: string; cancelled?: boolean }>
 }
 
 export const useGitStore = create<GitStoreState>()((set, get) => ({
@@ -783,7 +791,19 @@ export const useGitStore = create<GitStoreState>()((set, get) => ({
   pull: async (worktreePath: string, remote?: string, branch?: string, rebase?: boolean) => {
     set({ isPulling: true, error: null })
     try {
-      const result = await gitApi.pull(worktreePath, remote, branch, rebase)
+      let result: Awaited<ReturnType<typeof gitApi.pull>> & { cancelled?: boolean } =
+        await gitApi.pull(
+          worktreePath,
+          remote,
+          branch,
+          rebase,
+          useSettingsStore.getState().autoConfigurePullStrategy
+        )
+      if (!result.success && result.needsPullStrategy) {
+        const configure = await usePullStrategyPromptStore.getState().ask(worktreePath)
+        if (!configure) return { ...result, cancelled: true }
+        result = await gitApi.pull(worktreePath, remote, branch, rebase, true)
+      }
       if (result.success) {
         // Refresh statuses after pull (wrapped so failure doesn't block pull success)
         try {

@@ -147,6 +147,12 @@ export interface AppSettings {
    * setting, which is about a single new worktree.
    */
   pullBeforeConnection: boolean
+  /**
+   * The "Remember my choice" of the pull-setup dialog: when a pull is refused because the
+   * repository has no pull strategy, run `git config pull.rebase false` there and pull again
+   * without asking. Off: the dialog asks each time.
+   */
+  autoConfigurePullStrategy: boolean
   warnBeforeQuitting: boolean
   breedType: 'dogs' | 'cats'
   vimModeEnabled: boolean
@@ -361,6 +367,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultSetupScript: '',
   autoPullOnTicketMove: true,
   pullBeforeConnection: true,
+  autoConfigurePullStrategy: false,
   warnBeforeQuitting: true,
   breedType: 'dogs',
   vimModeEnabled: false,
@@ -618,6 +625,7 @@ function extractSettings(state: SettingsState): AppSettings {
     defaultSetupScript: state.defaultSetupScript,
     autoPullOnTicketMove: state.autoPullOnTicketMove,
     pullBeforeConnection: state.pullBeforeConnection,
+    autoConfigurePullStrategy: state.autoConfigurePullStrategy,
     warnBeforeQuitting: state.warnBeforeQuitting,
     breedType: state.breedType,
     vimModeEnabled: state.vimModeEnabled,
@@ -1054,6 +1062,7 @@ export const useSettingsStore = create<SettingsState>()(
         defaultSetupScript: state.defaultSetupScript,
         autoPullOnTicketMove: state.autoPullOnTicketMove,
         pullBeforeConnection: state.pullBeforeConnection,
+        autoConfigurePullStrategy: state.autoConfigurePullStrategy,
         warnBeforeQuitting: state.warnBeforeQuitting,
         breedType: state.breedType,
         vimModeEnabled: state.vimModeEnabled,

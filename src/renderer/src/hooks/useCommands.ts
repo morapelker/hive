@@ -756,7 +756,7 @@ export function useCommands() {
           const result = await pull(worktreePath)
           if (result.success) {
             toast.success('Pulled successfully')
-          } else {
+          } else if (!result.cancelled) {
             toast.error(result.error || 'Failed to pull')
           }
           closeCommandPalette()

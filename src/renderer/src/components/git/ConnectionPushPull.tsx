@@ -97,7 +97,11 @@ export function ConnectionPushPull({
     if (trackedMembers.length === 0) return
     setIsPullingAll(true)
     try {
-      const results = await runAll(trackedMembers, (p) => pull(p))
+      const results = await runAll(trackedMembers, async (p) => {
+        const result = await pull(p)
+        // Left at the pull-setup dialog: say so, in place of git's page of hints.
+        return result.cancelled ? { ...result, error: 'pull setup cancelled' } : result
+      })
       const failures = results.filter((r) => !r.success)
       const skipped = members.length - trackedMembers.length
       if (failures.length === 0) {

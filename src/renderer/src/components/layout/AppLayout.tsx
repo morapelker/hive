@@ -40,6 +40,7 @@ import { usePrdFlowDrafts } from '@/hooks/usePrdFlowDrafts'
 import { ErrorBoundary, ErrorFallback } from '@/components/error'
 import { CreatePRModal } from '@/components/pr/CreatePRModal'
 import { ConnectionPRModal } from '@/components/pr/ConnectionPRModal'
+import { PullStrategyDialog } from '@/components/git/PullStrategyDialog'
 import { ProjectSettingsDialog } from '@/components/projects/ProjectSettingsDialog'
 import {
   DocumentRunDashboard,
@@ -374,6 +375,10 @@ export function AppLayout({ children }: AppLayoutProps): React.JSX.Element {
               <ConnectionPRModal connectionId={connectionPRConnectionId} />
             </ErrorBoundary>
           )}
+          {/* Asked by any pull that git refused for want of a pull strategy. */}
+          <ErrorBoundary componentName="PullStrategyDialog" fallback={null}>
+            <PullStrategyDialog />
+          </ErrorBoundary>
           <ErrorBoundary componentName="ImplementDocumentWizard" fallback={null}>
             <ImplementDocumentWizard />
           </ErrorBoundary>

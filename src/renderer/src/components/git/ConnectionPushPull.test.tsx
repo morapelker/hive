@@ -85,6 +85,21 @@ describe('ConnectionPushPull', () => {
     )
   })
 
+  it('names a repo left at the pull-setup dialog as cancelled, not by git\'s refusal', async () => {
+    pull.mockImplementation(async (p: string) =>
+      p === '/b'
+        ? { success: false, cancelled: true, error: 'fatal: Need to specify how to reconcile' }
+        : { success: true }
+    )
+    render(<ConnectionPushPull members={members} />)
+    fireEvent.click(screen.getByTestId('connection-pull-button'))
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('Pull failed for 1 of 2 repos', {
+        description: 'beta: pull setup cancelled'
+      })
+    )
+  })
+
   it('disables pull when no member has an upstream', () => {
     useGitStore.setState({
       branchInfoByWorktree: new Map([['/a', info(0, 0, null)]]) as never

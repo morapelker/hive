@@ -20967,8 +20967,11 @@ describe('renderer API cleanup', () => {
     expect(pullStart).toBeGreaterThan(-1)
     expect(storeEnd).toBeGreaterThan(pullStart)
     expect(source).toContain("import { gitApi } from '@/api/git-api'")
+    expect(pullSource).toContain('await gitApi.pull(')
+    expect(pullSource).toContain('useSettingsStore.getState().autoConfigurePullStrategy')
+    // The pull made again once the pull-setup dialog was agreed to
     expect(pullSource).toContain(
-      'const result = await gitApi.pull(worktreePath, remote, branch, rebase)'
+      'result = await gitApi.pull(worktreePath, remote, branch, rebase, true)'
     )
     expect(pullSource).toContain('await get().refreshStatuses(worktreePath)')
     expect(pullSource).toContain(

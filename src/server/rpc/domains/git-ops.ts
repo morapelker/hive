@@ -14,13 +14,14 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { Effect } from 'effect'
-import simpleGit, { GitResponseError, type MergeResult } from 'simple-git'
+import simpleGit, { GitResponseError, type MergeResult, type PullResult } from 'simple-git'
 import { z } from 'zod'
 import { isDesktopCommandResult, makeDesktopCommandRequest } from '@shared/desktop-command'
 import { GIT_STATUS_CHANGED_CHANNEL } from '@shared/git-events'
 import { getImageMimeType } from '@shared/types/file-utils'
 import type { GitBranchInfo, GitFileStatus, PRReviewComment } from '@shared/types/git'
 import { extractPullRequestUrl, parsePullRequestNumber } from '@shared/git-forge'
+import { isMissingPullStrategyError, PULL_STRATEGY_CONFIG_ARGS } from '@shared/git-pull-strategy'
 import { telemetryService } from '../../../main/services/telemetry-service'
 import { mergeChangesNothing } from '../../../main/services/git-content-merged'
 import { resolveRepoForge, type ForgeResolver } from '../../../main/services/git-forge-remote'
@@ -80,6 +81,11 @@ export interface GitPullResult {
   readonly success: boolean
   readonly updated?: boolean
   readonly error?: string
+  /**
+   * The pull stopped because the repository has no pull strategy (`pull.rebase` / `pull.ff`)
+   * and the branches diverged. Pulling again with `configureStrategy` sets one and goes on.
+   */
+  readonly needsPullStrategy?: boolean
 }
 
 export interface GitMergeResult {
@@ -335,11 +341,17 @@ export interface GitOpsRpcService {
     branch?: string,
     force?: boolean
   ) => Effect.Effect<GitPushResult, unknown, never>
+  /**
+   * `configureStrategy`: when git refuses the pull for want of a pull strategy, run
+   * `git config pull.rebase false` in the repository and pull again. The config is left
+   * alone when the pull needs no such thing.
+   */
   readonly pull: (
     worktreePath: string,
     remote?: string,
     branch?: string,
-    rebase?: boolean
+    rebase?: boolean,
+    configureStrategy?: boolean
   ) => Effect.Effect<GitPullResult, unknown, never>
   /**
    * Fast-forward a local branch to origin wherever it is checked out, from any worktree of
@@ -499,7 +511,8 @@ const pullParamsSchema = z
     worktreePath: z.string().min(1),
     remote: z.string().optional(),
     branch: z.string().optional(),
-    rebase: z.boolean().optional()
+    rebase: z.boolean().optional(),
+    configureStrategy: z.boolean().optional()
   })
   .strict()
 const syncBranchWithOriginParamsSchema = z
@@ -939,7 +952,7 @@ export const makeLiveGitOpsRpcService = (
         },
         catch: (cause) => cause
       }),
-    pull: (worktreePath, remote, branch, rebase) =>
+    pull: (worktreePath, remote, branch, rebase, configureStrategy) =>
       Effect.tryPromise({
         try: async (): Promise<GitPullResult> => {
           try {
@@ -949,7 +962,19 @@ export const makeLiveGitOpsRpcService = (
             const options: Record<string, null | string | number> = {}
             if (rebase) options['--rebase'] = null
 
-            const result = await git.pull(remoteName, branchName, options)
+            const runPull = (): Promise<PullResult> => git.pull(remoteName, branchName, options)
+            let result: PullResult
+            try {
+              result = await runPull()
+            } catch (error) {
+              const message = error instanceof Error ? error.message : ''
+              if (!isMissingPullStrategyError(message)) throw error
+              if (!configureStrategy) {
+                return { success: false, error: message, needsPullStrategy: true }
+              }
+              await git.raw([...PULL_STRATEGY_CONFIG_ARGS])
+              result = await runPull()
+            }
             return {
               success: true,
               updated: (result.files?.length || 0) > 0 || result.summary.changes > 0
@@ -2253,11 +2278,11 @@ export const makeGitOpsRpcHandlers = (
       'gitOps.pull',
       (params) =>
         Effect.gen(function* () {
-          const { worktreePath, remote, branch, rebase } = yield* Effect.try({
+          const { worktreePath, remote, branch, rebase, configureStrategy } = yield* Effect.try({
             try: () => pullParamsSchema.parse(params),
             catch: (cause) => cause
           })
-          return yield* service.pull(worktreePath, remote, branch, rebase)
+          return yield* service.pull(worktreePath, remote, branch, rebase, configureStrategy)
         })
     ],
     [

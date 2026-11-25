@@ -129,7 +129,7 @@ export function GitPushPull({
 
     if (result.success) {
       toast.success('Pulled successfully')
-    } else {
+    } else if (!result.cancelled) {
       toast.error('Pull failed', {
         description: result.error
       })
