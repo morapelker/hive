@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { GitBranch, Link, Pin, Search, X } from 'lucide-react'
+import { Check, Copy, GitBranch, Link, Pin, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isMac } from '@/lib/platform'
 import { useGhosttySuppression } from '@/hooks/useGhosttySuppression'
@@ -34,6 +34,7 @@ import {
   setSwitcherConnectionPullsFirst,
   switcherConnectionPullsFirst
 } from './connect-switcher-projects'
+import { copySwitcherBasePath, hasSwitcherBasePath } from './copy-switcher-base-path'
 import { openSwitcherProject } from './open-switcher-project'
 import { setSwitcherProjectPinned, switcherPinLabel } from './pin-switcher-project'
 import { useSwitcherProjects, type SwitcherItem } from './useSwitcherProjects'
@@ -53,6 +54,12 @@ import { useSwitcherProjects, type SwitcherItem } from './useSwitcherProjects'
 // opening it: the switcher stays open, so several projects can be pinned in a row. The
 // highlight belongs to a project, not to a position: when a pin moves the project to another
 // group, the highlight goes with it.
+//
+// Cmd+P (Ctrl+P off macOS) and a row's copy button copy the project's base path: where its
+// base worktree is on disk (copy-switcher-base-path). The switcher stays open; the row's copy
+// button turns into a check mark and the footer says "path copied" for a moment, and a toast
+// names the path. While the switcher is open the key is its own: the Pinned Board, which Cmd+P
+// toggles everywhere else, stays as it is, also on a database, which has no path to copy.
 //
 // Shift+Enter (or a Shift+click) picks the highlighted project as one of several instead of
 // opening it: the query is cleared, the project moves to the "New connection" rows that stay
@@ -124,6 +131,16 @@ const pinKeyLabel = (): string => (isMac() ? '⌘↵' : 'ctrl ↵')
 /** Cmd+Enter on macOS, Ctrl+Enter elsewhere, and no other modifier. */
 const isPinChord = (event: KeyboardEvent): boolean =>
   hasCommandKey(event) && !event.altKey && !event.shiftKey
+
+/** The key that copies the highlighted project's base path, as the footer shows it. */
+const copyPathKeyLabel = (): string => (isMac() ? '⌘P' : 'ctrl P')
+
+/** Cmd+P on macOS, Ctrl+P elsewhere, and no other modifier. */
+const isCopyPathChord = (event: KeyboardEvent): boolean =>
+  event.key.toLowerCase() === 'p' && hasCommandKey(event) && !event.altKey && !event.shiftKey
+
+/** How long a row and the footer say that the path was copied. */
+const COPIED_FEEDBACK_MS = 1600
 
 /** The key that picks the highlighted project on its base branch, as the footer shows it. */
 const baseSelectKeyLabel = (): string => (isMac() ? '⌘⇧↵' : 'ctrl ⇧↵')
@@ -236,6 +253,8 @@ interface SwitcherRowViewProps {
   /** Projects are being picked: Cmd+Enter connects them, so the pin button does not name it. */
   selecting: boolean
   pinned: boolean
+  /** Its base path was copied a moment ago: the copy button shows a check mark. */
+  copied: boolean
   worktreeCount: number
   agentState: SwitcherAgentState | undefined
   age: string
@@ -246,6 +265,7 @@ interface SwitcherRowViewProps {
    */
   onChoose: (item: SwitcherItem, pickAs: PickMode | null) => void
   onTogglePin: (item: SwitcherItem, pinned: boolean) => void
+  onCopyPath: (item: SwitcherItem) => void
   onDeselect: (item: SwitcherItem) => void
 }
 
@@ -257,12 +277,14 @@ const SwitcherRowView = memo(function SwitcherRowView({
   pickedAs,
   selecting,
   pinned,
+  copied,
   worktreeCount,
   agentState,
   age,
   onHover,
   onChoose,
   onTogglePin,
+  onCopyPath,
   onDeselect
 }: SwitcherRowViewProps): React.JSX.Element {
   const { item } = row
@@ -359,6 +381,37 @@ const SwitcherRowView = memo(function SwitcherRowView({
           {pickedAs === 'base' ? 'base branch' : 'new worktree'}
         </span>
       )}
+      {/* Copies the base path without opening the project: on the highlighted row and under
+          the pointer, and for a moment after the copy as a check mark. A database has no
+          path; its row keeps the place so the columns line up. */}
+      {hasSwitcherBasePath(item) ? (
+        <button
+          type="button"
+          // The field keeps the focus (the panel's onMouseDown); Tab never lands here.
+          tabIndex={-1}
+          data-testid="project-switcher-row-copy-path"
+          data-copied={copied ? 'true' : undefined}
+          aria-label={`Copy base path: ${item.name}`}
+          title={copied ? 'Base path copied' : `Copy base path (${copyPathKeyLabel()})`}
+          onClick={(event) => {
+            event.stopPropagation()
+            onCopyPath(item)
+          }}
+          className={cn(
+            '-mr-2 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground',
+            'hover:bg-foreground/10 hover:text-foreground',
+            !copied && !active && 'opacity-0 group-hover/row:opacity-100'
+          )}
+        >
+          {copied ? (
+            <Check aria-hidden="true" className="size-3 text-emerald-500" />
+          ) : (
+            <Copy aria-hidden="true" className="size-3" />
+          )}
+        </button>
+      ) : (
+        <span aria-hidden="true" className="-mr-2 size-5 shrink-0" />
+      )}
       {/* A picked project's button takes it out of the new connection. */}
       {selected ? (
         <button
@@ -427,6 +480,9 @@ function ProjectSwitcherPanel(): React.JSX.Element {
   const [createTasks, setCreateTasks] = useState<CreateTask[] | null>(null)
   // Why the last attempt created nothing, shown over the picker it came back to.
   const [createError, setCreateError] = useState<string | null>(null)
+  // The project whose base path was copied a moment ago; null once the moment is over.
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // One "now" for the whole time the overlay is open: ages do not tick while reading.
   const [now] = useState(() => Date.now())
   const inputRef = useRef<HTMLInputElement>(null)
@@ -662,6 +718,24 @@ function ProjectSwitcherPanel(): React.JSX.Element {
     void setSwitcherProjectPinned(item, pinned)
   }, [])
 
+  useEffect(
+    () => () => {
+      if (copiedTimer.current) clearTimeout(copiedTimer.current)
+    },
+    []
+  )
+
+  // Cmd+P or a row's copy button. Nothing is navigated and the switcher stays open: the row
+  // and the footer say it was copied, for a moment (a failed copy shows the error toast).
+  const copyBasePath = useCallback((item: SwitcherItem): void => {
+    void copySwitcherBasePath(item).then((copied) => {
+      if (!copied || !mounted.current) return
+      setCopiedKey(item.key)
+      if (copiedTimer.current) clearTimeout(copiedTimer.current)
+      copiedTimer.current = setTimeout(() => setCopiedKey(null), COPIED_FEEDBACK_MS)
+    })
+  }, [])
+
   // A picked row's remove button, and the key the project was picked with pressed on it again.
   const deselect = useCallback((item: SwitcherItem): void => {
     const { rows, selectedSet, creating } = latest.current
@@ -799,6 +873,16 @@ function ProjectSwitcherPanel(): React.JSX.Element {
         swallow()
         return
       }
+      // Cmd+P copies the highlighted project's base path. The key is the switcher's own while
+      // it is open, whatever the row: the Pinned Board is not toggled behind it. A held key
+      // copies once.
+      if (isCopyPathChord(event)) {
+        swallow()
+        const row = rows[highlighted] as SwitcherRow | undefined
+        if (creating || event.repeat || !row) return
+        if (hasSwitcherBasePath(row.item)) copyBasePath(row.item)
+        return
+      }
       if (event.metaKey || event.ctrlKey || event.altKey) return
       // A plain key edits the query and nothing else: no document-level handler sees it.
       // Should the focus have left the field, the key brings it back and is typed there.
@@ -808,7 +892,7 @@ function ProjectSwitcherPanel(): React.JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [highlightRow, togglePin, togglePicked, choose, choosePicked])
+  }, [highlightRow, togglePin, copyBasePath, togglePicked, choose, choosePicked])
 
   const highlightedRow = rows[highlighted] as SwitcherRow | undefined
   const highlightedSelected = !!highlightedRow && selectedSet.has(highlightedRow.item.key)
@@ -839,12 +923,14 @@ function ProjectSwitcherPanel(): React.JSX.Element {
       pickedAs={index < firstResult ? (pickModes.get(row.item.key) ?? 'worktree') : null}
       selecting={selecting}
       pinned={pinnedSet.has(row.item.key)}
+      copied={row.item.key === copiedKey}
       worktreeCount={worktreeCounts.get(row.item.key) ?? 0}
       agentState={agentStates.get(row.item.key)}
       age={formatOpenedAge(row.item.lastOpenedAt, now)}
       onHover={highlightRow}
       onChoose={chooseOrPick}
       onTogglePin={togglePin}
+      onCopyPath={copyBasePath}
       onDeselect={deselect}
     />
   )
@@ -1100,6 +1186,20 @@ function ProjectSwitcherPanel(): React.JSX.Element {
                       {pinnedSet.has(highlightedRow.item.key) ? 'unpin' : 'pin'}
                     </span>
                   )
+                )}
+                {highlightedRow && hasSwitcherBasePath(highlightedRow.item) && (
+                  <span
+                    data-testid="project-switcher-copy-path-hint"
+                    data-copied={highlightedRow.item.key === copiedKey ? 'true' : undefined}
+                    aria-live="polite"
+                  >
+                    <kbd className={KBD_CLASS}>{copyPathKeyLabel()}</kbd>{' '}
+                    {highlightedRow.item.key === copiedKey ? (
+                      <span className="text-emerald-500">path copied</span>
+                    ) : (
+                      'copy path'
+                    )}
+                  </span>
                 )}
               </>
             )}

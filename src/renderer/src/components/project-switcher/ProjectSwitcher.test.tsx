@@ -526,6 +526,7 @@ describe('keys and mouse', () => {
     expect(dialog.textContent).toContain('↵ open')
     // The highlighted row, orders-web, is pinned.
     expect(dialog.textContent).toContain('⌘↵ unpin')
+    expect(dialog.textContent).toContain('⌘P copy path')
     expect(dialog.textContent).toContain('esc close')
   })
 
@@ -546,10 +547,13 @@ describe('keys and mouse', () => {
 
       // Enter opened the highlighted project and closed the switcher: open it again.
       const again = openSwitcher()
+      press(again, 'b', { metaKey: true })
+      expect(seen).toEqual(['cmd+b'])
+      // Cmd+P is the switcher's own key (ProjectSwitcher.copy-path.test.tsx).
       press(again, 'p', { metaKey: true })
-      expect(seen).toEqual(['cmd+p'])
+      expect(seen).toEqual(['cmd+b'])
       press(again, 'Escape')
-      expect(seen).toEqual(['cmd+p'])
+      expect(seen).toEqual(['cmd+b'])
     } finally {
       document.removeEventListener('keydown', appShortcuts, true)
     }
