@@ -1,9 +1,12 @@
 import { act, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TicketModelBadge } from './TicketModelBadge'
 import { cacheHandoffModelCatalog, clearHandoffModelCatalogCache } from '@/lib/handoffSelection'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 
 describe('TicketModelBadge', () => {
+  beforeEach(() => useSettingsStore.setState({ effortBorderDisplay: 'all' }))
+
   afterEach(() => {
     act(() => clearHandoffModelCatalogCache())
     vi.restoreAllMocks()
@@ -129,39 +132,77 @@ describe('TicketModelBadge', () => {
     expect(screen.getByText('Claude Opus 4.5')).toBeInTheDocument()
   })
 
-  it('gives the chip a violet border for an ultracode launch', () => {
-    render(
-      <TicketModelBadge
-        ticket={{ model_provider_id: 'claude-code', model_id: 'opus', model_variant: 'ultracode' }}
-      />
+  describe('effort border', () => {
+    const chip = (modelId: string, variant: string | null, providerId = 'claude-code') => {
+      render(
+        <TicketModelBadge
+          ticket={{ model_provider_id: providerId, model_id: modelId, model_variant: variant }}
+        />
+      )
+      return screen.getByText(modelId).closest('span')
+    }
+
+    it.each([
+      ['low', 'border-gray-400'],
+      ['medium', 'border-green-500'],
+      ['high', 'border-blue-500'],
+      ['xhigh', 'border-violet-500'],
+      ['max', 'border-pink-500'],
+      ['ultracode', 'border-orange-500']
+    ])('colours a %s launch %s when every level is shown', (variant, colour) => {
+      expect(chip('opus', variant)).toHaveClass('border-2', colour)
+    })
+
+    it('gives a codex ultra launch the ultracode orange when every level is shown', () => {
+      expect(chip('gpt-6.1-sol', 'ultra', 'codex')).toHaveClass('border-2', 'border-orange-500')
+    })
+
+    it.each([[null], ['thinking']])(
+      'keeps the hairline border for a %s variant when every level is shown',
+      (variant) => {
+        const badge = chip('opus', variant)
+        expect(badge).toHaveClass('border-border')
+        expect(badge).not.toHaveClass('border-2')
+      }
     )
 
-    expect(screen.getByText('opus').closest('span')).toHaveClass('border-2', 'border-violet-500')
-  })
+    it('gives only ultracode and ultra launches a violet border in "ultracode" mode', () => {
+      useSettingsStore.setState({ effortBorderDisplay: 'ultracode' })
 
-  it('gives the chip a violet border for a codex ultra launch', () => {
-    render(
-      <TicketModelBadge
-        ticket={{ model_provider_id: 'codex', model_id: 'gpt-6.1-sol', model_variant: 'ultra' }}
-      />
+      expect(chip('opus', 'ultracode')).toHaveClass('border-2', 'border-violet-500')
+      expect(chip('gpt-6.1-sol', 'ultra', 'codex')).toHaveClass('border-2', 'border-violet-500')
+    })
+
+    it('keeps the hairline border for xhigh in "ultracode" mode', () => {
+      useSettingsStore.setState({ effortBorderDisplay: 'ultracode' })
+
+      const badge = chip('opus', 'xhigh')
+      expect(badge).not.toHaveClass('border-violet-500')
+      expect(badge).not.toHaveClass('border-2')
+      expect(badge).toHaveClass('border-border')
+    })
+
+    it.each([['ultracode'], ['ultra'], ['high']])(
+      'keeps the hairline border for a %s launch when the border is off',
+      (variant) => {
+        useSettingsStore.setState({ effortBorderDisplay: 'none' })
+
+        const badge = chip('opus', variant)
+        expect(badge).not.toHaveClass('border-2')
+        expect(badge).toHaveClass('border-border')
+      }
     )
 
-    expect(screen.getByText('gpt-6.1-sol').closest('span')).toHaveClass(
-      'border-2',
-      'border-violet-500'
-    )
-  })
+    it('follows the setting when it changes under a mounted badge', () => {
+      const badge = chip('opus', 'ultracode')
+      expect(badge).toHaveClass('border-orange-500')
 
-  it('keeps the hairline border for non-ultra variants', () => {
-    render(
-      <TicketModelBadge
-        ticket={{ model_provider_id: 'claude-code', model_id: 'opus', model_variant: 'xhigh' }}
-      />
-    )
+      act(() => useSettingsStore.setState({ effortBorderDisplay: 'ultracode' }))
+      expect(badge).toHaveClass('border-violet-500')
 
-    const badge = screen.getByText('opus').closest('span')
-    expect(badge).not.toHaveClass('border-violet-500')
-    expect(badge).toHaveClass('border-border')
+      act(() => useSettingsStore.setState({ effortBorderDisplay: 'none' }))
+      expect(badge).toHaveClass('border-border')
+    })
   })
 
   it('names a non-selectable safety fallback (opus-4-8 → Opus 4.8) and tags it', () => {

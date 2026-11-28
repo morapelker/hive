@@ -36,6 +36,7 @@ import type { CustomProjectCommand } from '@/lib/custom-commands'
 import { validateCustomCommand } from '@/lib/custom-commands'
 import { toast } from '@/lib/toast'
 import type { NotificationSoundChoice } from '@/lib/notification-sounds'
+import { DEFAULT_EFFORT_BORDER_DISPLAY } from '@/lib/effort-border'
 
 // ==========================================
 // Types
@@ -67,6 +68,9 @@ export type AutoPinMode = 'off' | 'root-branch' | 'current-branch'
 
 /** When the Jira-like ticket key is shown. */
 export type TicketKeyDisplay = 'always' | 'orchestrator' | 'never'
+
+/** Which effort levels colour the border of a ticket's model badge. */
+export type EffortBorderDisplay = 'none' | 'ultracode' | 'all'
 export const AUTO_PIN_MODES: readonly AutoPinMode[] = ['off', 'root-branch', 'current-branch']
 export function isAutoPinMode(value: unknown): value is AutoPinMode {
   return (AUTO_PIN_MODES as readonly unknown[]).includes(value)
@@ -268,6 +272,10 @@ export interface AppSettings {
   // (Implement document) run tickets and their children, or never.
   ticketKeyDisplay: TicketKeyDisplay
 
+  // The effort-coloured border of the model badge on tickets: off, only for ultracode
+  // launches, or one colour per effort level.
+  effortBorderDisplay: EffortBorderDisplay
+
   // Model provider
   showModelProvider: boolean
 
@@ -419,6 +427,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   notificationSoundDone: 'chime',
   notificationSoundAttention: 'ping',
   ticketKeyDisplay: 'always',
+  effortBorderDisplay: DEFAULT_EFFORT_BORDER_DISPLAY,
   showModelProvider: false,
   showRecentProjects: true,
   usageIndicatorMode: 'current-agent',
@@ -678,6 +687,7 @@ function extractSettings(state: SettingsState): AppSettings {
     notificationSoundDone: state.notificationSoundDone,
     notificationSoundAttention: state.notificationSoundAttention,
     ticketKeyDisplay: state.ticketKeyDisplay,
+    effortBorderDisplay: state.effortBorderDisplay,
     showModelProvider: state.showModelProvider,
     showRecentProjects: state.showRecentProjects,
     usageIndicatorMode: state.usageIndicatorMode,
@@ -1116,6 +1126,7 @@ export const useSettingsStore = create<SettingsState>()(
         notificationSoundDone: state.notificationSoundDone,
         notificationSoundAttention: state.notificationSoundAttention,
         ticketKeyDisplay: state.ticketKeyDisplay,
+        effortBorderDisplay: state.effortBorderDisplay,
         showModelProvider: state.showModelProvider,
         showRecentProjects: state.showRecentProjects,
         usageIndicatorMode: state.usageIndicatorMode,

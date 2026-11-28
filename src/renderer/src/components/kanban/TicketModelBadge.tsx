@@ -6,7 +6,9 @@ import {
   getModelCatalogCacheVersion,
   subscribeModelCatalogCache
 } from '@/lib/handoffSelection'
-import { findModelInfo, getModelDisplayName, isUltraVariant } from '@/lib/parseProviders'
+import { findModelInfo, getModelDisplayName } from '@/lib/parseProviders'
+import { effortBorderClass } from '@/lib/effort-border'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
   claudeCliFallbackModelName,
   isClaudeCliFallbackModelId
@@ -46,6 +48,7 @@ export function TicketModelBadge({
   // Re-render when a model catalog lands so badges mounted before the launch
   // preload finishes swap their raw slug for the pretty name.
   useSyncExternalStore(subscribeModelCatalogCache, getModelCatalogCacheVersion)
+  const effortBorderDisplay = useSettingsStore((s) => s.effortBorderDisplay)
 
   const { model_provider_id: providerId, model_id: modelId, model_variant: variant } = ticket
   if (!modelId) return null
@@ -64,7 +67,7 @@ export function TicketModelBadge({
       className={cn(
         ticketPillClass,
         'font-mono text-[9px]',
-        isUltraVariant(variant) && 'border-2 border-violet-500',
+        effortBorderClass(variant, effortBorderDisplay),
         className
       )}
     >

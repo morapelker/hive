@@ -14,7 +14,9 @@ import openaiIcon from '@/assets/model-icons/openai.svg'
 import { isAgentSdkAvailable } from '@/lib/agent-sdk-availability'
 import { isForceBoardMode } from '@/api/hive-enterprise/client'
 import { resolveAutoPinMode } from '@/lib/auto-pin'
-import type { AutoPinMode, TicketKeyDisplay } from '@/stores/useSettingsStore'
+import { effortBorderLegend, normalizeEffortBorderDisplay } from '@/lib/effort-border'
+import { ticketPillClass } from '@/components/kanban/pill'
+import type { AutoPinMode, EffortBorderDisplay, TicketKeyDisplay } from '@/stores/useSettingsStore'
 import { SettingsDevFolder } from './SettingsDevFolder'
 
 const TICKET_KEY_DISPLAY_OPTIONS: { value: TicketKeyDisplay; label: string; testId: string }[] =
@@ -27,6 +29,16 @@ const TICKET_KEY_DISPLAY_OPTIONS: { value: TicketKeyDisplay; label: string; test
     },
     { value: 'never', label: 'Never', testId: 'ticket-key-display-never' }
   ]
+
+const EFFORT_BORDER_DISPLAY_OPTIONS: {
+  value: EffortBorderDisplay
+  label: string
+  testId: string
+}[] = [
+  { value: 'none', label: 'Off', testId: 'effort-border-display-none' },
+  { value: 'ultracode', label: 'Ultracode only', testId: 'effort-border-display-ultracode' },
+  { value: 'all', label: 'All effort levels', testId: 'effort-border-display-all' }
+]
 
 const AUTO_PIN_MODE_OPTIONS: { value: AutoPinMode; label: string; testId: string }[] = [
   { value: 'off', label: 'Off', testId: 'auto-pin-mode-off' },
@@ -113,6 +125,7 @@ export function SettingsGeneral(): React.JSX.Element {
     showAutomations,
     showRecentProjects,
     ticketKeyDisplay,
+    effortBorderDisplay: storedEffortBorderDisplay,
     showModelProvider,
     usageIndicatorMode,
     usageIndicatorProviders,
@@ -125,6 +138,8 @@ export function SettingsGeneral(): React.JSX.Element {
     setActiveSection
   } = useSettingsStore()
   const { resetToDefaults: resetShortcuts } = useShortcutStore()
+  const effortBorderDisplay = normalizeEffortBorderDisplay(storedEffortBorderDisplay)
+  const effortBorderLevels = effortBorderLegend(effortBorderDisplay)
   // Org "Force board mode" policy overrides auto-start (off) and auto-pin
   // (Root branch); both controls are locked while it is active.
   const forceBoardMode = useSettingsStore(isForceBoardMode)
@@ -899,6 +914,50 @@ export function SettingsGeneral(): React.JSX.Element {
             )}
           />
         </button>
+      </div>
+
+      {/* Effort border */}
+      <div className="space-y-2">
+        <label className="text-sm font-medium">Effort border</label>
+        <p className="text-xs text-muted-foreground">
+          The model badge on tickets gets a border coloured by the effort level the ticket was
+          launched with. A ticket with no effort level recorded keeps the plain border.
+        </p>
+        <div className="flex gap-2" role="radiogroup" data-testid="effort-border-display">
+          {EFFORT_BORDER_DISPLAY_OPTIONS.map((option) => {
+            const selected = effortBorderDisplay === option.value
+            return (
+              <button
+                key={option.value}
+                role="radio"
+                aria-checked={selected}
+                onClick={() => updateSetting('effortBorderDisplay', option.value)}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-[13px] border transition-colors',
+                  selected
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-muted/50 text-muted-foreground border-border hover:bg-accent/50'
+                )}
+                data-testid={option.testId}
+              >
+                {option.label}
+              </button>
+            )
+          })}
+        </div>
+        {effortBorderLevels.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="effort-border-legend">
+            {effortBorderLevels.map((level) => (
+              <span
+                key={level.variant}
+                className={cn(ticketPillClass, 'font-mono text-[9px]', level.className)}
+                data-testid={`effort-border-legend-${level.variant}`}
+              >
+                {level.label}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Ticket keys */}
