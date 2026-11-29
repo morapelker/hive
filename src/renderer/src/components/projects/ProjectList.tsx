@@ -8,7 +8,8 @@ import {
   useVimModeStore,
   useSettingsStore,
   usePinnedStore,
-  useConnectionStore
+  useConnectionStore,
+  useFilterStore
 } from '@/stores'
 import { ProjectItem } from './ProjectItem'
 import { SECTION_HEADER_ICON, SidebarSectionHeader } from '@/components/sidebar'
@@ -22,6 +23,7 @@ import { useDataProjectStore } from '@/stores/useDataProjectStore'
 import { DataProjectItem } from '@/components/data-projects/DataProjectItem'
 import { describeDataProjectTarget } from '@/components/data-projects/data-project-ui'
 import type { DataProject } from '@shared/data-projects/types'
+import { useWorktreeActivityMatcher } from '@/hooks/useWorktreeActivityMatcher'
 import { sidebarPerfFlags } from '@/lib/sidebar-perf-flags'
 import { pickSearchAutoExpandIds } from '@/lib/search-auto-expand'
 import {
@@ -157,6 +159,10 @@ export function ProjectList({
   const activeSpaceId = useSpaceStore((s) => s.activeSpaceId)
   const projectSpaceMap = useSpaceStore((s) => s.projectSpaceMap)
 
+  // "View activity" filter (running / needs attention / done / idle); null when off.
+  const activityMatcher = useWorktreeActivityMatcher()
+  const hasActivityFilter = activityMatcher !== null
+
   // One filter pass over both kinds: a data project matches on its name or host/database and
   // its engine counts as its "language"; it is listed in every space.
   const filteredEntries = useMemo(() => {
@@ -182,13 +188,29 @@ export function ProjectList({
       spaceMap = { ...projectSpaceMap }
       for (const dataProject of dataProjects) spaceMap[dataProject.id] = [activeSpaceId]
     }
-    return filterProjects(rows, {
+    const filtered = filterProjects(rows, {
       filterQuery,
       activeLanguages,
       activeSpaceId,
       projectSpaceMap: spaceMap
     })
-  }, [mergedEntries, dataProjects, filterQuery, activeSpaceId, projectSpaceMap, activeLanguages])
+    if (!activityMatcher) return filtered
+    // "View activity": keep only git projects that have at least one matching worktree.
+    return filtered.filter(
+      (row) =>
+        row.project.entry.kind === 'project' &&
+        (worktreesByProject.get(row.project.entry.id) ?? []).some((w) => activityMatcher(w.id))
+    )
+  }, [
+    mergedEntries,
+    dataProjects,
+    filterQuery,
+    activeSpaceId,
+    projectSpaceMap,
+    activeLanguages,
+    activityMatcher,
+    worktreesByProject
+  ])
 
   // Git projects only: worktree expansion, hint targets and search auto-expand are theirs.
   const filteredProjects = useMemo(
@@ -200,7 +222,7 @@ export function ProjectList({
   )
 
   // A filter expands only its best-ranked matches (see SEARCH_AUTO_EXPAND_LIMIT).
-  const filterActive = !!filterQuery.trim() || activeLanguages.length > 0
+  const filterActive = !!filterQuery.trim() || activeLanguages.length > 0 || !!activityMatcher
   const searchAutoExpandIds = useMemo(() => {
     if (!filterActive) return new Set<string>()
     return pickSearchAutoExpandIds(
@@ -273,11 +295,11 @@ export function ProjectList({
   // Immediately set filterActive when filter text or language filters change — this drives
   // project expansion independently of worktree loading (breaking the circular dependency)
   useEffect(() => {
-    setFilterActive(!!filterQuery.trim() || activeLanguages.length > 0)
+    setFilterActive(!!filterQuery.trim() || activeLanguages.length > 0 || hasActivityFilter)
     return () => {
       setFilterActive(false)
     }
-  }, [filterQuery, activeLanguages, setFilterActive])
+  }, [filterQuery, activeLanguages, hasActivityFilter, setFilterActive])
 
   useEffect(() => {
     if (filterQuery.trim() || (vimModeEnabled && vimMode === 'normal')) {
@@ -346,7 +368,8 @@ export function ProjectList({
     activeSpaceId !== null &&
     filteredEntries.length === 0 &&
     !filterQuery.trim() &&
-    activeLanguages.length === 0 ? (
+    activeLanguages.length === 0 &&
+    !hasActivityFilter ? (
       <div
         className="flex flex-col items-center justify-center py-8 px-2 text-center"
         data-testid="empty-space-state"
@@ -356,7 +379,8 @@ export function ProjectList({
       </div>
     ) : null
 
-  const isDraggable = !filterQuery.trim() && activeLanguages.length === 0
+  // Reordering a filtered list would move projects by the wrong indexes.
+  const isDraggable = !filterQuery.trim() && activeLanguages.length === 0 && !hasActivityFilter
 
   // Project list
   const projectRows = (
@@ -401,11 +425,29 @@ export function ProjectList({
           />
         )
       })}
-      {(filterQuery || activeLanguages.length > 0) && filteredEntries.length === 0 && (
-        <div className="text-[11px] text-muted-foreground text-center py-4">
-          No matching projects
-        </div>
-      )}
+      {(filterQuery || activeLanguages.length > 0 || hasActivityFilter) &&
+        filteredEntries.length === 0 && (
+          <div
+            className="py-4 text-center text-[11px] text-muted-foreground"
+            data-testid="no-matching-projects"
+          >
+            {hasActivityFilter && !filterQuery && activeLanguages.length === 0 ? (
+              <>
+                <p>No worktrees match this filter.</p>
+                <button
+                  type="button"
+                  onClick={() => useFilterStore.getState().clearActivityStates()}
+                  className="mt-1.5 rounded-md border border-border px-2 py-0.5 text-[11px] text-foreground hover:bg-accent/60"
+                  data-testid="clear-activity-filter"
+                >
+                  Clear filter
+                </button>
+              </>
+            ) : (
+              'No matching projects'
+            )}
+          </div>
+        )}
     </div>
   )
 

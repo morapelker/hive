@@ -3,6 +3,8 @@ import { useLayoutStore } from '@/stores/useLayoutStore'
 import { useProjectStore, useConnectionStore, useFilterStore, useSpaceStore } from '@/stores'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useKanbanStore } from '@/stores/useKanbanStore'
+import { useAppViewStore } from '@/stores/useAppViewStore'
+import { toggleAppViewExclusive } from '@/lib/board-navigation'
 import { useFileViewerStore } from '@/stores/useFileViewerStore'
 import { useShortcutStore } from '@/stores/useShortcutStore'
 import { useProjectSwitcherStore } from '@/stores/useProjectSwitcherStore'
@@ -10,7 +12,7 @@ import { leaveDataProjectThen, useDataProjectStore } from '@/stores/useDataProje
 import { useInProgressSessionCount } from '@/hooks/useInProgressSessionCount'
 import { formatBinding, getShortcutDefinition } from '@/lib/keyboard-shortcuts'
 import { ResizeHandle } from './ResizeHandle'
-import { FolderSearch, KanbanSquare, Link, Loader2 } from 'lucide-react'
+import { Activity, FolderSearch, KanbanSquare, Link, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -18,6 +20,8 @@ import {
   ProjectList,
   AddProjectButton,
   SortProjectsButton,
+  ActivityFilterButton,
+  RevealWorkspaceButton,
   FilterChips
 } from '@/components/projects'
 import { ConnectionList, ConnectionsButton } from '@/components/connections'
@@ -106,6 +110,9 @@ export function LeftSidebar(): React.JSX.Element {
     useProjectStore((s) => s.projects.length) + useDataProjectStore((s) => s.projects.length)
   const usageIndicatorMode = useSettingsStore((s) => s.usageIndicatorMode)
   const usageIndicatorProviders = useSettingsStore((s) => s.usageIndicatorProviders)
+  const showAgentsBoard = useSettingsStore((s) => s.showAgentsBoard)
+  const showActivityFilter = useSettingsStore((s) => s.showActivityFilter)
+  const showRevealWorkspace = useSettingsStore((s) => s.showRevealWorkspace)
   const shouldShowUsageIndicator =
     usageIndicatorMode === 'current-agent' ||
     (usageIndicatorMode === 'specific-providers' && usageIndicatorProviders.length > 0)
@@ -146,6 +153,17 @@ export function LeftSidebar(): React.JSX.Element {
     getShortcutDefinition('nav:toggle-pinned-board')?.defaultBinding
   const pinnedBoardShortcut = pinnedBoardBinding ? formatBinding(pinnedBoardBinding) : undefined
 
+  // Top-nav app view (Agents)
+  const activeAppView = useAppViewStore((s) => s.activeAppView)
+  // Turning an extra off in Settings also undoes what it was doing.
+  useEffect(() => {
+    if (!showAgentsBoard && useAppViewStore.getState().activeAppView === 'agents') {
+      useAppViewStore.getState().closeAppView()
+    }
+  }, [showAgentsBoard])
+  useEffect(() => {
+    if (!showActivityFilter) useFilterStore.getState().clearActivityStates()
+  }, [showActivityFilter])
   const toggleProjectSwitcher = useProjectSwitcherStore((s) => s.toggle)
   // The key that opens the switcher, shown on its nav row. Follows a rebind; empty when the
   // action has no key (the user gave its default to another action).
@@ -155,6 +173,11 @@ export function LeftSidebar(): React.JSX.Element {
     // The board replaces an open data project: its staged table edits ask before anything
     // (file overlays included) changes.
     leaveDataProjectThen(() => {
+      // From an app view the click means "show the board": never toggle it off.
+      if (useAppViewStore.getState().activeAppView !== null) {
+        useAppViewStore.getState().closeAppView()
+        if (useKanbanStore.getState().isPinnedBoardActive) return
+      }
       if (!useKanbanStore.getState().isPinnedBoardActive) {
         const fileStore = useFileViewerStore.getState()
         fileStore.setActiveFile(null)
@@ -258,6 +281,15 @@ export function LeftSidebar(): React.JSX.Element {
       >
         {/* Orca SidebarNav: nav rows + search field */}
         <div className={NAV_LIST}>
+          {showAgentsBoard && (
+            <SidebarNavRow
+              icon={Activity}
+              label="Agents"
+              active={activeAppView === 'agents'}
+              onClick={() => toggleAppViewExclusive('agents')}
+              testId="sidebar-nav-agents"
+            />
+          )}
           <SidebarNavRow
             icon={KanbanSquare}
             label="Pinned Board"
@@ -357,6 +389,8 @@ export function LeftSidebar(): React.JSX.Element {
               )}
             </div>
             <div className={SIDEBAR_HEADER_ACTIONS}>
+              {showRevealWorkspace && <RevealWorkspaceButton />}
+              {showActivityFilter && <ActivityFilterButton />}
               <ConnectionsButton />
               <SortProjectsButton />
               <AddProjectButton />

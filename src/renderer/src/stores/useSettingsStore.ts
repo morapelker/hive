@@ -234,6 +234,11 @@ export interface AppSettings {
   // Model icons
   showModelIcons: boolean
 
+  /** Sidebar extras, off unless turned on in Settings → General. */
+  showAgentsBoard: boolean
+  showActivityFilter: boolean
+  showRevealWorkspace: boolean
+
   // Ticket keys (TD-12) on cards and in ticket dialogs: always, only on orchestrator
   // (Implement document) run tickets and their children, or never.
   ticketKeyDisplay: TicketKeyDisplay
@@ -377,6 +382,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   customChromeCommand: '',
   modelVariantDefaults: {},
   showModelIcons: false,
+  showAgentsBoard: false,
+  showActivityFilter: false,
+  showRevealWorkspace: false,
   ticketKeyDisplay: 'always',
   showModelProvider: false,
   showRecentProjects: true,
@@ -625,6 +633,9 @@ function extractSettings(state: SettingsState): AppSettings {
     customChromeCommand: state.customChromeCommand,
     modelVariantDefaults: state.modelVariantDefaults,
     showModelIcons: state.showModelIcons,
+    showAgentsBoard: state.showAgentsBoard,
+    showActivityFilter: state.showActivityFilter,
+    showRevealWorkspace: state.showRevealWorkspace,
     ticketKeyDisplay: state.ticketKeyDisplay,
     showModelProvider: state.showModelProvider,
     showRecentProjects: state.showRecentProjects,
@@ -1052,6 +1063,9 @@ export const useSettingsStore = create<SettingsState>()(
         customChromeCommand: state.customChromeCommand,
         modelVariantDefaults: state.modelVariantDefaults,
         showModelIcons: state.showModelIcons,
+        showAgentsBoard: state.showAgentsBoard,
+        showActivityFilter: state.showActivityFilter,
+        showRevealWorkspace: state.showRevealWorkspace,
         ticketKeyDisplay: state.ticketKeyDisplay,
         showModelProvider: state.showModelProvider,
         showRecentProjects: state.showRecentProjects,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useWorktreeStore } from '@/stores'
 import { useSidebarBranchWatcher } from '@/hooks/useSidebarBranchWatcher'
+import { useWorktreeActivityMatcher } from '@/hooks/useWorktreeActivityMatcher'
 import { WorktreeItem } from './WorktreeItem'
 
 interface Project {
@@ -40,14 +41,21 @@ export function WorktreeList({
   // Ordered list, recomputed only when this project's data actually changes —
   // keeps `worktrees` (and `worktreePaths` below) referentially stable so
   // unrelated store churn doesn't recreate them or break child memoization.
-  const worktrees = useMemo(
+  const allWorktrees = useMemo(
     () => getWorktreesForProject(project.id),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projectWorktrees, projectOrder, project.id]
   )
 
+  // "View activity" filter: hide worktrees whose agent state isn't selected.
+  const activityMatcher = useWorktreeActivityMatcher()
+  const worktrees = useMemo(
+    () => (activityMatcher ? allWorktrees.filter((w) => activityMatcher(w.id)) : allWorktrees),
+    [allWorktrees, activityMatcher]
+  )
+
   // Watch all worktree paths for branch changes (lightweight HEAD-only watchers)
-  const worktreePaths = useMemo(() => worktrees.map((w) => w.path), [worktrees])
+  const worktreePaths = useMemo(() => allWorktrees.map((w) => w.path), [allWorktrees])
   const watcherProject = useMemo(
     () => ({ projectId: project.id, projectPath: project.path }),
     [project.id, project.path]
@@ -93,7 +101,8 @@ export function WorktreeList({
       if (!draggedWorktreeId || draggedWorktreeId === targetWorktreeId) return
 
       // Compute indices among non-default worktrees only
-      const nonDefault = worktrees.filter((w) => !w.is_default)
+      // Index into the full ordered list: the activity filter may hide rows from `worktrees`.
+      const nonDefault = allWorktrees.filter((w) => !w.is_default)
       const fromIndex = nonDefault.findIndex((w) => w.id === draggedWorktreeId)
       const toIndex = nonDefault.findIndex((w) => w.id === targetWorktreeId)
 
@@ -104,7 +113,7 @@ export function WorktreeList({
       setDraggedWorktreeId(null)
       setDragOverWorktreeId(null)
     },
-    [draggedWorktreeId, worktrees, project.id, reorderWorktrees]
+    [draggedWorktreeId, allWorktrees, project.id, reorderWorktrees]
   )
 
   const handleDragEnd = useCallback(() => {

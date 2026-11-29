@@ -17,6 +17,8 @@ import { useGitStore } from '@/stores/useGitStore'
 import { useDocumentFlowStore } from '@/stores/useDocumentFlowStore'
 import { usePrdFlowStore } from '@/stores/usePrdFlowStore'
 import { useShortcutStore } from '@/stores/useShortcutStore'
+import { toggleAppViewExclusive } from '@/lib/board-navigation'
+import { revealActiveWorkspace } from '@/lib/reveal-active-workspace'
 import { useProjectSwitcherStore } from '@/stores/useProjectSwitcherStore'
 import { leaveDataProjectThen, useDataProjectStore } from '@/stores/useDataProjectStore'
 import { describeDataProjectTarget } from '@/components/data-projects/data-project-ui'
@@ -271,6 +273,33 @@ export function useCommands() {
           closeCommandPalette()
         },
         isVisible: () => true
+      },
+      {
+        id: 'nav:reveal-active-workspace',
+        label: 'Reveal Active Workspace',
+        description: 'Scroll the sidebar to the active worktree or connection',
+        category: 'navigation',
+        icon: 'LocateFixed',
+        shortcut: getDisplayString('nav:reveal-active-workspace'),
+        keywords: ['reveal', 'locate', 'scroll', 'active', 'workspace', 'worktree', 'sidebar'],
+        action: () => {
+          void revealActiveWorkspace()
+          closeCommandPalette()
+        },
+        isVisible: () => useSettingsStore.getState().showRevealWorkspace
+      },
+      {
+        id: 'nav:open-agents',
+        label: 'Open Agents Dashboard',
+        description: 'See every agent across projects: running, needs attention, done',
+        category: 'navigation',
+        icon: 'Activity',
+        keywords: ['agents', 'dashboard', 'activity', 'running', 'status'],
+        action: () => {
+          toggleAppViewExclusive('agents')
+          closeCommandPalette()
+        },
+        isVisible: () => useSettingsStore.getState().showAgentsBoard
       },
       {
         id: 'kanban:toggle-pinned',

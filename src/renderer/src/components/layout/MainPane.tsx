@@ -26,6 +26,9 @@ import { useSessionStore, BOARD_TAB_ID } from '@/stores/useSessionStore'
 import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useFileViewerStore } from '@/stores/useFileViewerStore'
 import { useKanbanStore } from '@/stores/useKanbanStore'
+import { useAppViewStore } from '@/stores/useAppViewStore'
+import { useCloseAppViewOnNavigation } from '@/hooks/useCloseAppViewOnNavigation'
+import { AgentsDashboard } from '@/components/agents/AgentsDashboard'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { usePinnedStore } from '@/stores/usePinnedStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -120,6 +123,8 @@ export function MainPane({ children }: MainPaneProps): React.JSX.Element {
   const activeBoardAssistantProjectId = useSessionStore((state) => state.activeBoardAssistantProjectId)
   const tiledSessionsTab = useSessionStore((state) => state.tiledSessionsTab)
   const isTiledSessionsActive = useSessionStore((state) => state.isTiledSessionsActive)
+  const activeAppView = useAppViewStore((state) => state.activeAppView)
+  useCloseAppViewOnNavigation()
   const isBoardViewActive = useKanbanStore((state) => state.isBoardViewActive)
   const isPinnedBoardActive = useKanbanStore((state) => state.isPinnedBoardActive)
   const connectionsLoaded = useConnectionStore((state) => state.loaded)
@@ -311,6 +316,7 @@ export function MainPane({ children }: MainPaneProps): React.JSX.Element {
     // pane, hide all stateful terminal sessions — otherwise the always-mounted
     // terminal would render as flex-1 alongside the board and split the pane.
     if (
+      activeAppView ||
       selectedDataProjectId ||
       isBoardViewActive ||
       isPinnedBoardActive ||
@@ -344,6 +350,7 @@ export function MainPane({ children }: MainPaneProps): React.JSX.Element {
     inlineConnectionSessionAgentSdk,
     activeDiff,
     activeFilePath,
+    activeAppView,
     selectedDataProjectId,
     isBoardViewActive,
     isPinnedBoardActive,
@@ -365,6 +372,10 @@ export function MainPane({ children }: MainPaneProps): React.JSX.Element {
     if (children) {
       return children
     }
+
+    // Top-nav app views own the pane until something else is selected (see
+    // useCloseAppViewOnNavigation).
+    if (activeAppView === 'agents') return <AgentsDashboard />
 
     // Data project (database client): before every board branch, so it shows even while the
     // Pinned Board is on (useDataProjectStore.select puts the board "behind" it).
@@ -603,6 +614,7 @@ export function MainPane({ children }: MainPaneProps): React.JSX.Element {
     >
       <PRNotificationStack />
       {!selectedDataProjectId &&
+        !activeAppView &&
         (selectedWorktreeId || selectedConnectionId || tiledSessionsTab != null) && <SessionTabs />}
       <div className="flex-1 flex flex-col min-h-0">
         {renderContent()}
