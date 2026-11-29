@@ -70,3 +70,20 @@ describe('app views and the boards share the main pane', () => {
     }
   })
 })
+
+describe('showing the file that is already active', () => {
+  it('closes the app view even though nothing in the file viewer changes', () => {
+    const files = useFileViewerStore.getState()
+    files.openFile('/repo/a.ts', 'a.ts', 'w1')
+    useAppViewStore.getState().openAppView('agents')
+
+    useFileViewerStore.getState().setActiveFile('/repo/a.ts')
+    expect(useAppViewStore.getState().activeAppView).toBeNull()
+
+    useAppViewStore.getState().openAppView('agents')
+    useFileViewerStore.getState().setActiveFile(null)
+    expect(useAppViewStore.getState().activeAppView).toBe('agents')
+    useFileViewerStore.getState().closeAllFiles()
+    useAppViewStore.getState().closeAppView()
+  })
+})

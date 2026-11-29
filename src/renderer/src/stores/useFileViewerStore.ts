@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { isWindows } from '@/lib/platform'
+import { useAppViewStore } from './useAppViewStore'
 
 export interface FileViewerTab {
   type: 'file'
@@ -214,6 +215,9 @@ export const useFileViewerStore = create<FileViewerState>((set, get) => ({
   contextEditorWorktreeId: null,
 
   openContextEditor: (worktreeId: string) => {
+    // Showing a file, diff or context editor takes the main pane from an app view (Agents),
+    // even when it is the one already active.
+    useAppViewStore.getState().closeAppView()
     set((state) => {
       const tabKey = `context:${worktreeId}`
       const openFiles = new Map(state.openFiles)
@@ -254,6 +258,9 @@ export const useFileViewerStore = create<FileViewerState>((set, get) => ({
   },
 
   activateContextEditor: (worktreeId: string) => {
+    // Showing a file, diff or context editor takes the main pane from an app view (Agents),
+    // even when it is the one already active.
+    useAppViewStore.getState().closeAppView()
     const tabKey = `context:${worktreeId}`
     set({
       activeFilePath: tabKey,
@@ -291,6 +298,9 @@ export const useFileViewerStore = create<FileViewerState>((set, get) => ({
   },
 
   openFile: (path: string, name: string, worktreeId: string) => {
+    // Showing a file, diff or context editor takes the main pane from an app view (Agents),
+    // even when it is the one already active.
+    useAppViewStore.getState().closeAppView()
     set((state) => {
       const newFiles = new Map(state.openFiles)
       newFiles.set(path, { type: 'file', path, name, worktreeId })
@@ -315,6 +325,9 @@ export const useFileViewerStore = create<FileViewerState>((set, get) => ({
   },
 
   setActiveFile: (path: string | null) => {
+    // Showing a file, diff or context editor takes the main pane from an app view (Agents),
+    // even when it is the one already active.
+    if (path) useAppViewStore.getState().closeAppView()
     set({ activeFilePath: path, activeDiff: null })
   },
 
@@ -332,6 +345,9 @@ export const useFileViewerStore = create<FileViewerState>((set, get) => ({
   },
 
   setActiveDiff: (diff: ActiveDiff | null) => {
+    // Showing a file, diff or context editor takes the main pane from an app view (Agents),
+    // even when it is the one already active.
+    if (diff) useAppViewStore.getState().closeAppView()
     if (!diff) {
       set({ activeDiff: null })
       return
@@ -380,6 +396,9 @@ export const useFileViewerStore = create<FileViewerState>((set, get) => ({
   },
 
   activateDiffTab: (tabKey: string) => {
+    // Showing a file, diff or context editor takes the main pane from an app view (Agents),
+    // even when it is the one already active.
+    useAppViewStore.getState().closeAppView()
     set((state) => {
       const tab = state.openFiles.get(tabKey)
       if (!tab || tab.type !== 'diff') return state
