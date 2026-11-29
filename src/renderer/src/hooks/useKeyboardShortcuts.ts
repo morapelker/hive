@@ -31,6 +31,7 @@ import { useDevFolderMoveStore } from '@/lib/dev-folder/store'
 import { isForceBoardMode } from '@/api/hive-enterprise/client'
 import { toast } from '@/lib/toast'
 import { isBaseInstance } from '@/lib/connection-project'
+import { toastPullSuccess } from '@/lib/pull-feedback'
 import { unwrapEnvelope } from '@/lib/ipc-envelope'
 import { systemApi } from '@/api/system-api'
 import { opencodeApi } from '@/api/opencode-api'
@@ -1060,7 +1061,7 @@ function getShortcutHandlers(
           .pull(worktreePath)
           .then((result) => {
             if (result.success) {
-              toast.success('Pulled successfully')
+              toastPullSuccess(result)
             } else if (!result.cancelled) {
               toast.error(result.error || 'Failed to pull')
             }
@@ -1338,7 +1339,7 @@ function useMenuActionListeners(): void {
         .pull(worktreePath)
         .then((result) => {
           if (result.success) {
-            toast.success('Pulled successfully')
+            toastPullSuccess(result)
           } else if (!result.cancelled) {
             toast.error(result.error || 'Failed to pull')
           }

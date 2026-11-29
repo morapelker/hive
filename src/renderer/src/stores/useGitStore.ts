@@ -4,6 +4,8 @@ import { useWorktreeStore } from './useWorktreeStore'
 import { useKanbanStore } from './useKanbanStore'
 import { useSettingsStore } from './useSettingsStore'
 import { usePullStrategyPromptStore } from './usePullStrategyPromptStore'
+import { usePulledChangesStore } from './usePulledChangesStore'
+import type { GitPullSummary } from '@shared/git-pull-summary'
 import { dbApi } from '@/api/db-api'
 import { gitApi } from '@/api/git-api'
 import { kanbanApi } from '@/api/kanban-api'
@@ -163,13 +165,21 @@ interface GitStoreState {
    * of one, the pull-setup dialog offers to set it (`git config pull.rebase false`) and the
    * pull is made again, or it is set without asking when that choice was remembered.
    * `cancelled`: the user left the dialog, so the failure needs no telling.
+   * `summary`: what the pull brought in, which the Changes panel then lists as the
+   * "After a pull" setting says (usePulledChangesStore).
    */
   pull: (
     worktreePath: string,
     remote?: string,
     branch?: string,
     rebase?: boolean
-  ) => Promise<{ success: boolean; error?: string; cancelled?: boolean }>
+  ) => Promise<{
+    success: boolean
+    updated?: boolean
+    error?: string
+    cancelled?: boolean
+    summary?: GitPullSummary
+  }>
 }
 
 export const useGitStore = create<GitStoreState>()((set, get) => ({
@@ -805,6 +815,7 @@ export const useGitStore = create<GitStoreState>()((set, get) => ({
         result = await gitApi.pull(worktreePath, remote, branch, rebase, true)
       }
       if (result.success) {
+        if (result.summary) usePulledChangesStore.getState().record(worktreePath, result.summary)
         // Refresh statuses after pull (wrapped so failure doesn't block pull success)
         try {
           await get().refreshStatuses(worktreePath)

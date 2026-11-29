@@ -21,7 +21,13 @@ import {
   resolveDefaultEffort
 } from '@/lib/effort-border'
 import { ticketPillClass } from '@/components/kanban/pill'
-import type { AutoPinMode, EffortBorderDisplay, TicketKeyDisplay } from '@/stores/useSettingsStore'
+import { normalizePulledChangesDisplay } from '@/lib/pulled-changes'
+import type {
+  AutoPinMode,
+  EffortBorderDisplay,
+  PulledChangesDisplay,
+  TicketKeyDisplay
+} from '@/stores/useSettingsStore'
 import { SettingsDevFolder } from './SettingsDevFolder'
 
 const TICKET_KEY_DISPLAY_OPTIONS: { value: TicketKeyDisplay; label: string; testId: string }[] =
@@ -43,6 +49,16 @@ const EFFORT_BORDER_DISPLAY_OPTIONS: {
   { value: 'none', label: 'Off', testId: 'effort-border-display-none' },
   { value: 'ultracode', label: 'Ultracode only', testId: 'effort-border-display-ultracode' },
   { value: 'all', label: 'All effort levels', testId: 'effort-border-display-all' }
+]
+
+const PULLED_CHANGES_DISPLAY_OPTIONS: {
+  value: PulledChangesDisplay
+  label: string
+  testId: string
+}[] = [
+  { value: 'off', label: 'Toast only', testId: 'pulled-changes-display-off' },
+  { value: 'auto-hide', label: 'List for 10 seconds', testId: 'pulled-changes-display-auto-hide' },
+  { value: 'keep', label: 'List until dismissed', testId: 'pulled-changes-display-keep' }
 ]
 
 const AUTO_PIN_MODE_OPTIONS: { value: AutoPinMode; label: string; testId: string }[] = [
@@ -108,6 +124,7 @@ export function SettingsGeneral(): React.JSX.Element {
     autoPullBeforeWorktree,
     autoPullOnTicketMove,
     autoConfigurePullStrategy,
+    pulledChangesDisplay: storedPulledChangesDisplay,
     warnBeforeQuitting,
     boardMode,
     followUpTriggerColumn,
@@ -144,6 +161,7 @@ export function SettingsGeneral(): React.JSX.Element {
   } = useSettingsStore()
   const { resetToDefaults: resetShortcuts } = useShortcutStore()
   const effortBorderDisplay = normalizeEffortBorderDisplay(storedEffortBorderDisplay)
+  const pulledChangesDisplay = normalizePulledChangesDisplay(storedPulledChangesDisplay)
   const effortBorderLevels = effortBorderLegend(effortBorderDisplay)
   // The legend marks the build-mode default; a ticket is compared with its own mode's default.
   const defaultEffort = useSettingsStore((s) => resolveDefaultEffort(s))
@@ -329,6 +347,39 @@ export function SettingsGeneral(): React.JSX.Element {
             )}
           />
         </button>
+      </div>
+
+      {/* What the Changes panel shows of the files a pull brought in */}
+      <div className="space-y-2">
+        <label className="text-sm font-medium">After a pull</label>
+        <p className="text-xs text-muted-foreground">
+          List the files a pull changed, with their added and removed lines, at the top of the
+          Changes panel. For 10 seconds, after which one line with the totals stays there to
+          open the list again; until you dismiss it; or not at all, with only the toast to say
+          the pull worked.
+        </p>
+        <div className="flex gap-2" role="radiogroup" data-testid="pulled-changes-display">
+          {PULLED_CHANGES_DISPLAY_OPTIONS.map((option) => {
+            const selected = pulledChangesDisplay === option.value
+            return (
+              <button
+                key={option.value}
+                role="radio"
+                aria-checked={selected}
+                onClick={() => updateSetting('pulledChangesDisplay', option.value)}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-[13px] border transition-colors',
+                  selected
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-muted/50 text-muted-foreground border-border hover:bg-accent/50'
+                )}
+                data-testid={option.testId}
+              >
+                {option.label}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {/* Board Mode */}

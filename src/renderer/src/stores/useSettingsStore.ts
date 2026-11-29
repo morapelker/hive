@@ -37,6 +37,7 @@ import { validateCustomCommand } from '@/lib/custom-commands'
 import { toast } from '@/lib/toast'
 import type { NotificationSoundChoice } from '@/lib/notification-sounds'
 import { DEFAULT_EFFORT_BORDER_DISPLAY } from '@/lib/effort-border'
+import { DEFAULT_PULLED_CHANGES_DISPLAY } from '@/lib/pulled-changes'
 
 // ==========================================
 // Types
@@ -72,6 +73,12 @@ export type TicketKeyDisplay = 'always' | 'orchestrator' | 'never'
 /** Which effort levels colour the border of a ticket's model badge (the default model's
  * effort never does). */
 export type EffortBorderDisplay = 'none' | 'ultracode' | 'all'
+
+/**
+ * What the Changes panel shows of the files a pull brought in: nothing (the toast is all),
+ * the list for ten seconds and then one line of totals, or the list until it is dismissed.
+ */
+export type PulledChangesDisplay = 'off' | 'auto-hide' | 'keep'
 export const AUTO_PIN_MODES: readonly AutoPinMode[] = ['off', 'root-branch', 'current-branch']
 export function isAutoPinMode(value: unknown): value is AutoPinMode {
   return (AUTO_PIN_MODES as readonly unknown[]).includes(value)
@@ -158,6 +165,8 @@ export interface AppSettings {
    * without asking. Off: the dialog asks each time.
    */
   autoConfigurePullStrategy: boolean
+  /** "After a pull": how the Changes panel shows what a pull brought in. */
+  pulledChangesDisplay: PulledChangesDisplay
   warnBeforeQuitting: boolean
   breedType: 'dogs' | 'cats'
   vimModeEnabled: boolean
@@ -384,6 +393,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoPullOnTicketMove: true,
   pullBeforeConnection: true,
   autoConfigurePullStrategy: false,
+  pulledChangesDisplay: DEFAULT_PULLED_CHANGES_DISPLAY,
   warnBeforeQuitting: true,
   breedType: 'dogs',
   vimModeEnabled: false,
@@ -644,6 +654,7 @@ function extractSettings(state: SettingsState): AppSettings {
     autoPullOnTicketMove: state.autoPullOnTicketMove,
     pullBeforeConnection: state.pullBeforeConnection,
     autoConfigurePullStrategy: state.autoConfigurePullStrategy,
+    pulledChangesDisplay: state.pulledChangesDisplay,
     warnBeforeQuitting: state.warnBeforeQuitting,
     breedType: state.breedType,
     vimModeEnabled: state.vimModeEnabled,
@@ -1083,6 +1094,7 @@ export const useSettingsStore = create<SettingsState>()(
         autoPullOnTicketMove: state.autoPullOnTicketMove,
         pullBeforeConnection: state.pullBeforeConnection,
         autoConfigurePullStrategy: state.autoConfigurePullStrategy,
+        pulledChangesDisplay: state.pulledChangesDisplay,
         warnBeforeQuitting: state.warnBeforeQuitting,
         breedType: state.breedType,
         vimModeEnabled: state.vimModeEnabled,

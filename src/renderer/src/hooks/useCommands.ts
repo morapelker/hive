@@ -27,6 +27,7 @@ import { commandRegistry, fuzzySearch } from '@/lib/command-registry'
 import { isForceBoardMode } from '@/api/hive-enterprise/client'
 import { THEME_PRESETS, getThemeById } from '@/lib/themes'
 import { toast } from '@/lib/toast'
+import { toastPullSuccess } from '@/lib/pull-feedback'
 import { revealLabel, fileManagerName } from '@/lib/platform'
 import { systemApi } from '@/api/system-api'
 import { worktreeApi } from '@/api/worktree-api'
@@ -755,7 +756,7 @@ export function useCommands() {
           }
           const result = await pull(worktreePath)
           if (result.success) {
-            toast.success('Pulled successfully')
+            toastPullSuccess(result)
           } else if (!result.cancelled) {
             toast.error(result.error || 'Failed to pull')
           }

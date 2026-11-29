@@ -9,6 +9,7 @@ import {
   Archive
 } from 'lucide-react'
 import { toast } from '@/lib/toast'
+import { toastPullSuccess } from '@/lib/pull-feedback'
 import { Button } from '@/components/ui/button'
 import { useGitStore } from '@/stores/useGitStore'
 import { useWorktreeStore } from '@/stores/useWorktreeStore'
@@ -128,7 +129,7 @@ export function GitPushPull({
     const result = await pull(worktreePath)
 
     if (result.success) {
-      toast.success('Pulled successfully')
+      toastPullSuccess(result)
     } else if (!result.cancelled) {
       toast.error('Pull failed', {
         description: result.error

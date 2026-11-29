@@ -22,6 +22,8 @@ import { getImageMimeType } from '@shared/types/file-utils'
 import type { GitBranchInfo, GitFileStatus, PRReviewComment } from '@shared/types/git'
 import { extractPullRequestUrl, parsePullRequestNumber } from '@shared/git-forge'
 import { isMissingPullStrategyError, PULL_STRATEGY_CONFIG_ARGS } from '@shared/git-pull-strategy'
+import type { GitPullSummary } from '@shared/git-pull-summary'
+import { headRevision, summarizePull } from '../../../main/services/git-pull-summary'
 import { telemetryService } from '../../../main/services/telemetry-service'
 import { mergeChangesNothing } from '../../../main/services/git-content-merged'
 import { resolveRepoForge, type ForgeResolver } from '../../../main/services/git-forge-remote'
@@ -81,6 +83,10 @@ export interface GitPullResult {
   readonly success: boolean
   readonly updated?: boolean
   readonly error?: string
+  /**
+   * The commits and files the pull brought in. Absent when it brought nothing.
+   */
+  readonly summary?: GitPullSummary
   /**
    * The pull stopped because the repository has no pull strategy (`pull.rebase` / `pull.ff`)
    * and the branches diverged. Pulling again with `configureStrategy` sets one and goes on.
@@ -962,6 +968,7 @@ export const makeLiveGitOpsRpcService = (
             const options: Record<string, null | string | number> = {}
             if (rebase) options['--rebase'] = null
 
+            const headBefore = await headRevision(git)
             const runPull = (): Promise<PullResult> => git.pull(remoteName, branchName, options)
             let result: PullResult
             try {
@@ -975,9 +982,13 @@ export const makeLiveGitOpsRpcService = (
               await git.raw([...PULL_STRATEGY_CONFIG_ARGS])
               result = await runPull()
             }
+            const summary = await summarizePull(git, headBefore)
             return {
               success: true,
-              updated: (result.files?.length || 0) > 0 || result.summary.changes > 0
+              // A pull that rebases prints no file list, so what git said is not enough.
+              updated:
+                (result.files?.length || 0) > 0 || result.summary.changes > 0 || summary !== null,
+              ...(summary ? { summary } : {})
             }
           } catch (error) {
             return {

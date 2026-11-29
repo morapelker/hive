@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { ConnectionPushPull } from './ConnectionPushPull'
 import { useGitStore } from '@/stores/useGitStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { toast } from '@/lib/toast'
 
 vi.mock('@/lib/toast', () => ({
@@ -29,6 +30,7 @@ describe('ConnectionPushPull', () => {
     vi.clearAllMocks()
     push.mockResolvedValue({ success: true })
     pull.mockResolvedValue({ success: true })
+    useSettingsStore.setState({ pulledChangesDisplay: 'auto-hide' })
     useGitStore.setState({
       push,
       pull,
@@ -69,6 +71,49 @@ describe('ConnectionPushPull', () => {
         description: '1 repo without upstream skipped'
       })
     )
+  })
+
+  describe('what a Pull all brought in', () => {
+    const summary = (fileCount: number, insertions: number, deletions: number) => ({
+      from: 'a'.repeat(40),
+      to: 'b'.repeat(40),
+      commits: 1,
+      fileCount,
+      insertions,
+      deletions,
+      files: []
+    })
+
+    beforeEach(() => {
+      pull.mockImplementation(async (p: string) =>
+        p === '/a'
+          ? { success: true, updated: true, summary: summary(6, 146, 93) }
+          : { success: true, updated: false }
+      )
+    })
+
+    it('adds the totals of the repos that got something to the toast', async () => {
+      render(<ConnectionPushPull members={members} />)
+      fireEvent.click(screen.getByTestId('connection-pull-button'))
+
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith('Pulled 2 repos', {
+          description: '6 files in 1 repo · +146 −93\n1 repo without upstream skipped'
+        })
+      )
+    })
+
+    it('keeps to the old toast with the "After a pull" setting on the toast alone', async () => {
+      useSettingsStore.setState({ pulledChangesDisplay: 'off' })
+      render(<ConnectionPushPull members={members} />)
+      fireEvent.click(screen.getByTestId('connection-pull-button'))
+
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith('Pulled 2 repos', {
+          description: '1 repo without upstream skipped'
+        })
+      )
+    })
   })
 
   it('continues after a failure and reports which repos failed', async () => {

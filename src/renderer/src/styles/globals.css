@@ -459,6 +459,17 @@
 }
 
 /* Marquee scroll animation for overflow text on hover */
+/* The hairline under the pulled files (PulledChanges) that runs out as their list is about
+   to fold itself into one line. */
+@keyframes pulled-changes-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
 @keyframes marquee-scroll {
   0%,
   20% {

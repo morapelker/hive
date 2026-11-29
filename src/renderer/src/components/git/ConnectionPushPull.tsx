@@ -3,6 +3,9 @@ import { ArrowUpCircle, ArrowDownCircle, Loader2 } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { useGitStore } from '@/stores/useGitStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
+import { describePullAllTotals, normalizePulledChangesDisplay } from '@/lib/pulled-changes'
+import type { GitPullSummary } from '@shared/git-pull-summary'
 import { cn } from '@/lib/utils'
 
 interface ConnectionPushPullMember {
@@ -15,7 +18,13 @@ interface ConnectionPushPullProps {
   className?: string
 }
 
-type MemberResult = { member: ConnectionPushPullMember; success: boolean; error?: string }
+type MemberResult = {
+  member: ConnectionPushPullMember
+  success: boolean
+  error?: string
+  /** What a pull brought into this member (pulls only). */
+  summary?: GitPullSummary
+}
 
 function describeFailures(failures: MemberResult[]): string {
   return failures
@@ -54,13 +63,20 @@ export function ConnectionPushPull({
   const runAll = useCallback(
     async (
       targets: ConnectionPushPullMember[],
-      op: (worktreePath: string) => Promise<{ success: boolean; error?: string }>
+      op: (
+        worktreePath: string
+      ) => Promise<{ success: boolean; error?: string; summary?: GitPullSummary }>
     ): Promise<MemberResult[]> => {
       const results: MemberResult[] = []
       for (const member of targets) {
         try {
           const result = await op(member.worktree_path)
-          results.push({ member, success: result.success, error: result.error })
+          results.push({
+            member,
+            success: result.success,
+            error: result.error,
+            summary: result.summary
+          })
         } catch (error) {
           results.push({
             member,
@@ -105,9 +121,20 @@ export function ConnectionPushPull({
       const failures = results.filter((r) => !r.success)
       const skipped = members.length - trackedMembers.length
       if (failures.length === 0) {
+        // What came in is listed per member in Changes; the toast gives the total, unless
+        // the "After a pull" setting keeps to the toast the app always had.
+        const display = normalizePulledChangesDisplay(
+          useSettingsStore.getState().pulledChangesDisplay
+        )
+        const totals =
+          display === 'off' ? undefined : describePullAllTotals(results.map((r) => r.summary))
+        const skippedNote =
+          skipped > 0
+            ? `${skipped} repo${skipped === 1 ? '' : 's'} without upstream skipped`
+            : undefined
+        const description = [totals, skippedNote].filter(Boolean).join('\n') || undefined
         toast.success(`Pulled ${results.length} repo${results.length === 1 ? '' : 's'}`, {
-          description:
-            skipped > 0 ? `${skipped} repo${skipped === 1 ? '' : 's'} without upstream skipped` : undefined
+          description
         })
       } else {
         toast.error(

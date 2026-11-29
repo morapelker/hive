@@ -43,6 +43,7 @@ import { activeTabRowClass } from './open-tab-classes'
 import { GitCommitForm } from '@/components/git/GitCommitForm'
 import { GitPushPull } from '@/components/git/GitPushPull'
 import { ConnectionPushPull } from '@/components/git/ConnectionPushPull'
+import { PulledChanges } from '@/components/git/PulledChanges'
 
 interface ConnectionMemberInfo {
   worktree_path: string
@@ -610,6 +611,9 @@ export function ChangesView({
                   </span>
                 </button>
 
+                {/* What this member's last pull brought in */}
+                <PulledChanges worktreePath={member.worktree_path} className="border-b-0" />
+
                 {/* Member content (file groups) */}
                 {!isCollapsed && !hasNoChanges && (
                   <MemberChanges
@@ -679,6 +683,9 @@ export function ChangesView({
           </Button>
         </div>
       </div>
+
+      {/* What the last pull brought in, above the worktree's own changes */}
+      <PulledChanges worktreePath={worktreePath} />
 
       {/* File list */}
       {!hasChanges ? (
