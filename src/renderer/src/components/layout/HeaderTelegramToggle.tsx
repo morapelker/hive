@@ -17,9 +17,9 @@ import { useSessionStore } from '@/stores/useSessionStore'
 import { useTelegramStore } from '@/stores/useTelegramStore'
 import type { TelegramMode } from '@shared/types/telegram'
 
-export function HeaderTelegramToggle(): React.JSX.Element {
+/** Hidden until Telegram is set up in Settings → Telegram. */
+export function HeaderTelegramToggle(): React.JSX.Element | null {
   const telegramConfig = useSettingsStore((s) => s.telegramConfig)
-  const openSettings = useSettingsStore((s) => s.openSettings)
   const activeSessionIdRaw = useSessionStore((s) => s.activeSessionId)
   const activeWorktreeIdRaw = useSessionStore((s) => s.activeWorktreeId)
   const activeConnectionIdRaw = useSessionStore((s) => s.activeConnectionId)
@@ -53,7 +53,7 @@ export function HeaderTelegramToggle(): React.JSX.Element {
   const configured = !!telegramConfig?.botToken && !!telegramConfig.chatId
   const isHere = !!activeSessionId && activeForwardingSessionId === activeSessionId
   const isElsewhere = !!activeForwardingSessionId && !isHere
-  const disabled = !configured || !activeSessionId || (!activeWorktreeId && !activeConnectionId)
+  const disabled = !activeSessionId || (!activeWorktreeId && !activeConnectionId)
 
   const startForwarding = async (mode: TelegramMode): Promise<void> => {
     if (!activeSessionId || (!activeWorktreeId && !activeConnectionId)) return
@@ -81,24 +81,21 @@ export function HeaderTelegramToggle(): React.JSX.Element {
     toast.success('Telegram forwarding stopped')
   }
 
+  if (!configured) return null
+
   const trigger = (
     <Button
       variant="ghost"
       size="icon"
       disabled={disabled}
-      onClick={() => {
-        if (!configured) openSettings('telegram')
-      }}
       className={cn(
         'size-6 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground',
         isHere && 'bg-accent text-foreground hover:bg-accent'
       )}
       title={
-        !configured
-          ? 'Configure in Settings'
-          : forwardingTarget.source === 'board-ticket'
-            ? 'Telegram forwarding: selected ticket session'
-            : 'Telegram forwarding'
+        forwardingTarget.source === 'board-ticket'
+          ? 'Telegram forwarding: selected ticket session'
+          : 'Telegram forwarding'
       }
       data-testid="telegram-forwarding-toggle"
     >
@@ -123,9 +120,7 @@ export function HeaderTelegramToggle(): React.JSX.Element {
     return (
       <Tooltip>
         <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-        <TooltipContent>
-          {!configured ? 'Configure in Settings' : 'Open a session to forward'}
-        </TooltipContent>
+        <TooltipContent>Open a session to forward</TooltipContent>
       </Tooltip>
     )
   }

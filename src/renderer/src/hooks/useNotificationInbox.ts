@@ -1,0 +1,86 @@
+import { useEffect } from 'react'
+import { notificationsApi } from '@/api/notifications-api'
+import { useNotificationInboxStore } from '@/stores/useNotificationInboxStore'
+import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
+import { useSessionStore } from '@/stores/useSessionStore'
+import { useProjectStore } from '@/stores/useProjectStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
+import { buildInboxNotification, inboxKindForTransition } from '@/lib/notification-inbox-events'
+import { playNotificationSound, soundGroupForKind } from '@/lib/notification-sounds'
+
+/**
+ * Keeps the notification inbox in sync and feeds it: loads the persisted inbox, reloads when
+ * any client changes it, and records an entry whenever an agent finishes or needs the user.
+ *
+ * Entries come from session-status transitions (the one place every agent kind reports to), so
+ * they are recorded whether or not the window is focused — except for the session the user is
+ * looking at right now, which they already saw.
+ *
+ * Does nothing while the inbox is turned off (Settings → General).
+ */
+export function useNotificationInbox(): void {
+  const enabled = useSettingsStore((s) => s.showNotificationsInbox)
+  useEffect(() => {
+    if (!enabled) return
+    const store = useNotificationInboxStore.getState()
+    void store.load()
+    const offChanged = notificationsApi.onChanged(() => {
+      void useNotificationInboxStore.getState().load()
+    })
+
+    const offStatus = useWorktreeStatusStore.subscribe((state, prev) => {
+      if (state.sessionStatuses === prev.sessionStatuses) return
+      for (const [sessionId, entry] of Object.entries(state.sessionStatuses)) {
+        const before = prev.sessionStatuses[sessionId]
+        if (before === entry) continue
+        const kind = inboxKindForTransition(before?.status ?? null, entry?.status ?? null)
+        if (!kind || !entry) continue
+
+        const sessions = useSessionStore.getState()
+        // A failed turn is not "completed", and a session about to send its next queued
+        // follow-up is not done yet (same rule as the native notification).
+        if (kind === 'session_completed') {
+          if (entry.apiError) continue
+          if ((sessions.pendingFollowUpMessages.get(sessionId)?.length ?? 0) > 0) continue
+        }
+        // The user is looking right at it.
+        if (document.hasFocus() && sessions.activeSessionId === sessionId) continue
+
+        const session = sessions.getSessionById(sessionId)
+        if (!session) continue
+        const project = useProjectStore.getState().projects.find((p) => p.id === session.project_id)
+
+        // A session on another machine gets its inbox entry from the Hive there, which files
+        // it whether or not this window is connected. Filing one here too would double it.
+        void notificationsApi
+          .create(
+            buildInboxNotification(kind, {
+              projectName: project?.name ?? 'Hive',
+              sessionName: session.name?.trim() || 'Untitled',
+              projectId: session.project_id,
+              worktreeId: session.worktree_id,
+              sessionId
+            })
+          )
+          .catch(() => {})
+
+        const settings = useSettingsStore.getState()
+        if (settings.notificationSoundEnabled) {
+          const group = soundGroupForKind(kind)
+          playNotificationSound(
+            group === 'attention'
+              ? settings.notificationSoundAttention
+              : settings.notificationSoundDone,
+            settings.notificationSoundVolume,
+            group
+          )
+        }
+      }
+    })
+
+    return () => {
+      offChanged()
+      offStatus()
+    }
+  }, [enabled])
+}

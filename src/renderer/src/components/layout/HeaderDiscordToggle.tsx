@@ -1,34 +1,27 @@
 import { useState } from 'react'
 import { Hash } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DiscordProvisionModal } from '@/components/discord/DiscordProvisionModal'
 import { cn } from '@/lib/utils'
 import { useDiscordStore } from '@/stores/useDiscordStore'
-import { useSettingsStore } from '@/stores/useSettingsStore'
 
-export function HeaderDiscordToggle(): React.JSX.Element {
+/** Hidden until Discord is set up in Settings → Discord. */
+export function HeaderDiscordToggle(): React.JSX.Element | null {
   const [open, setOpen] = useState(false)
   const { configured, enabled, refresh } = useDiscordStore()
-  const openSettings = useSettingsStore((s) => s.openSettings)
+
+  if (!configured) return null
 
   const trigger = (
     <Button
       variant="ghost"
       size="icon"
-      disabled={!configured}
-      onClick={() => {
-        if (!configured) {
-          openSettings('discord')
-          return
-        }
-        setOpen(true)
-      }}
+      onClick={() => setOpen(true)}
       className={cn(
         'size-6 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground',
         enabled && 'bg-accent text-foreground hover:bg-accent'
       )}
-      title={configured ? 'Discord provisioning' : 'Configure Discord in Settings'}
+      title="Discord provisioning"
       data-testid="discord-provision-toggle"
     >
       <Hash className="h-4 w-4" />
@@ -37,16 +30,7 @@ export function HeaderDiscordToggle(): React.JSX.Element {
 
   return (
     <>
-      {!configured ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="inline-flex">{trigger}</span>
-          </TooltipTrigger>
-          <TooltipContent>Configure Discord in Settings</TooltipContent>
-        </Tooltip>
-      ) : (
-        trigger
-      )}
+      {trigger}
       <DiscordProvisionModal
         open={open}
         onOpenChange={(next) => {

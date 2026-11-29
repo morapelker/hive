@@ -24,13 +24,15 @@ import {
   Users,
   Bot,
   Mic,
-  KeyRound
+  KeyRound,
+  Bell
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { isMac } from '@/lib/platform'
 import { SettingsAppearance } from './SettingsAppearance'
 import { SettingsGeneral } from './SettingsGeneral'
+import { SettingsNotifications } from './SettingsNotifications'
 import { SettingsAccounts } from './SettingsAccounts'
 import { SettingsModels } from './SettingsModels'
 import { SettingsVoice } from './SettingsVoice'
@@ -62,6 +64,7 @@ const SECTIONS = [
   { id: 'custom-commands', label: 'Custom Commands', icon: Zap },
   { id: 'custom-providers', label: 'Custom Providers', icon: Bot },
   { id: 'models', label: 'Models', icon: Sparkles },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'voice', label: 'Voice', icon: Mic },
   { id: 'pet', label: 'Pet', icon: Bug },
   { id: 'editor', label: 'Editor', icon: Code },
@@ -85,6 +88,7 @@ const SECTIONS = [
 ] as const
 
 export function SettingsModal(): React.JSX.Element {
+  const showNotificationsInbox = useSettingsStore((s) => s.showNotificationsInbox)
   const { isOpen, activeSection, closeSettings, openSettings, setActiveSection } =
     useSettingsStore()
 
@@ -116,7 +120,11 @@ export function SettingsModal(): React.JSX.Element {
               <DialogTitle className="text-[13px] font-semibold">Settings</DialogTitle>
             </div>
             <div className="flex flex-col gap-1 overflow-y-auto min-h-0">
-              {SECTIONS.filter((section) => section.id !== 'permissions' || isMac()).map(
+              {SECTIONS.filter(
+                (section) =>
+                  (section.id !== 'permissions' || isMac()) &&
+                  (section.id !== 'notifications' || showNotificationsInbox)
+              ).map(
                 (section) => {
                   const Icon = section.icon
                   return (
@@ -148,6 +156,7 @@ export function SettingsModal(): React.JSX.Element {
             {activeSection === 'custom-commands' && <SettingsCustomCommands />}
             {activeSection === 'custom-providers' && <SettingsCustomProviders />}
             {activeSection === 'models' && <SettingsModels />}
+            {activeSection === 'notifications' && <SettingsNotifications />}
             {activeSection === 'voice' && <SettingsVoice />}
             {activeSection === 'pet' && <SettingsPet />}
             {activeSection === 'editor' && <SettingsEditor />}

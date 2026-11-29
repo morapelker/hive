@@ -23,6 +23,7 @@ import { useShellCommandStatusListener } from '@/hooks/useShellCommandStatusList
 import { useClaudeLiveUsageListener } from '@/hooks/useClaudeLiveUsageListener'
 import { useNotificationNavigation } from '@/hooks/useNotificationNavigation'
 import { useAgentStatusPersistence } from '@/hooks/useAgentStatusPersistence'
+import { useNotificationInbox } from '@/hooks/useNotificationInbox'
 import { useDeepLinkNavigation } from '@/hooks/useDeepLinkNavigation'
 import { useWindowFocusRefresh } from '@/hooks/useWindowFocusRefresh'
 import { useWorktreeWatcher } from '@/hooks/useWorktreeWatcher'
@@ -167,6 +168,8 @@ export function AppLayout({ children }: AppLayoutProps): React.JSX.Element {
   useNotificationNavigation()
   // Save agent statuses so the Agents board can show them after a restart
   useAgentStatusPersistence()
+  // In-app notification inbox (when turned on): load it, keep it live, record agent events
+  useNotificationInbox()
   // Open a worktree or connection from a hive:// link (e.g. Raycast)
   useDeepLinkNavigation()
   // Refresh git statuses when window regains focus
