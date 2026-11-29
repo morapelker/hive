@@ -104,4 +104,26 @@ describe('useNotificationInbox', () => {
     finish()
     expect(notificationsApi.create).not.toHaveBeenCalled()
   })
+
+  it('marks the entries of the session on screen read, however it was opened', () => {
+    useSettingsStore.setState({ showNotificationsInbox: true })
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const markSessionRead = vi
+      .spyOn(useNotificationInboxStore.getState(), 'markSessionRead')
+      .mockResolvedValue()
+    renderHook(() => useNotificationInbox())
+    act(() => useSessionStore.setState({ activeSessionId: 's1' } as never))
+    expect(markSessionRead).toHaveBeenCalledWith('s1')
+  })
+
+  it('does not mark anything read while the window is in the background', () => {
+    useSettingsStore.setState({ showNotificationsInbox: true })
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    const markSessionRead = vi
+      .spyOn(useNotificationInboxStore.getState(), 'markSessionRead')
+      .mockResolvedValue()
+    renderHook(() => useNotificationInbox())
+    act(() => useSessionStore.setState({ activeSessionId: 's1' } as never))
+    expect(markSessionRead).not.toHaveBeenCalled()
+  })
 })

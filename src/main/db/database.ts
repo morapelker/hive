@@ -5448,6 +5448,20 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     return this.getDb().prepare('DELETE FROM notifications').run().changes
   }
 
+  /** Mark every unread entry about one session read (the user is looking at it). */
+  markSessionNotificationsRead(sessionId: string): number {
+    return this.getDb()
+      .prepare('UPDATE notifications SET read_at = ? WHERE session_id = ? AND read_at IS NULL')
+      .run(new Date().toISOString(), sessionId).changes
+  }
+
+  /** Delete entries read before `cutoff` (ISO timestamp). Unread entries are kept. */
+  deleteNotificationsReadBefore(cutoff: string): number {
+    return this.getDb()
+      .prepare('DELETE FROM notifications WHERE read_at IS NOT NULL AND read_at < ?')
+      .run(cutoff).changes
+  }
+
   // Favorite ticket template operations (global, cross-project)
 
   private mapFavoriteTicketRow(row: Record<string, unknown>): FavoriteTicket {

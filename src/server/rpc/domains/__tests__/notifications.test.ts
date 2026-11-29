@@ -26,6 +26,7 @@ function makeService(overrides: Partial<NotificationsRpcService> = {}): Notifica
     create: () => Effect.succeed(notification),
     setRead: () => Effect.succeed(notification),
     markAllRead: () => Effect.succeed(1),
+    markSessionRead: () => Effect.succeed(1),
     delete: () => Effect.succeed(true),
     clear: () => Effect.succeed(1),
     ...overrides
@@ -46,6 +47,7 @@ describe('notifications RPC handlers', () => {
       'notifications.delete',
       'notifications.list',
       'notifications.markAllRead',
+      'notifications.markSessionRead',
       'notifications.setRead',
       'notifications.unreadCount'
     ])
@@ -101,5 +103,15 @@ describe('notifications RPC handlers', () => {
     await expect(run(service, 'notifications.unreadCount', {})).resolves.toBe(1)
     await expect(run(service, 'notifications.markAllRead', undefined)).resolves.toBe(1)
     await expect(run(service, 'notifications.clear', null)).resolves.toBe(1)
+  })
+
+  it('marks one session read and rejects a missing session id', async () => {
+    const markSessionRead = vi.fn(() => Effect.succeed(2))
+    const service = makeService({ markSessionRead })
+    await expect(run(service, 'notifications.markSessionRead', { sessionId: 's1' })).resolves.toBe(
+      2
+    )
+    expect(markSessionRead).toHaveBeenCalledWith('s1')
+    await expect(run(service, 'notifications.markSessionRead', {})).rejects.toBeDefined()
   })
 })

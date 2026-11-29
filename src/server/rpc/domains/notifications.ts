@@ -1,7 +1,10 @@
 import { Effect } from 'effect'
 import { z } from 'zod'
 import type { AppNotification, AppNotificationCreate } from '../../../main/db'
-import { NOTIFICATIONS_CHANGED_CHANNEL } from '../../../shared/notification-inbox'
+import {
+  NOTIFICATIONS_CHANGED_CHANNEL,
+  READ_NOTIFICATION_TTL_MS
+} from '../../../shared/notification-inbox'
 import type { EventBus } from '../../events/event-bus'
 import type { RpcHandler } from '../router'
 
@@ -14,6 +17,7 @@ export interface NotificationsRpcService {
     read: boolean
   ) => Effect.Effect<AppNotification | null, unknown, never>
   readonly markAllRead: () => Effect.Effect<number, unknown, never>
+  readonly markSessionRead: (sessionId: string) => Effect.Effect<number, unknown, never>
   readonly delete: (id: string) => Effect.Effect<boolean, unknown, never>
   readonly clear: () => Effect.Effect<number, unknown, never>
 }
@@ -49,6 +53,7 @@ const createParamsSchema = z
 
 const setReadParamsSchema = z.object({ id: z.string().min(1), read: z.boolean() }).strict()
 const idParamsSchema = z.object({ id: z.string().min(1) }).strict()
+const sessionParamsSchema = z.object({ sessionId: z.string().min(1) }).strict()
 
 /** Runs `work` against the database, then tells every client the inbox changed. */
 const mutate = <T>(
@@ -74,7 +79,12 @@ export const makeLiveNotificationsRpcService = (eventBus?: EventBus): Notificati
     Effect.tryPromise({
       try: async () => {
         const { getDatabase } = await import('../../../main/db')
-        return getDatabase().listNotifications(limit)
+        const db = getDatabase()
+        // Read entries expire an hour after they were read; drop them before listing.
+        db.deleteNotificationsReadBefore(
+          new Date(Date.now() - READ_NOTIFICATION_TTL_MS).toISOString()
+        )
+        return db.listNotifications(limit)
       },
       catch: (cause) => cause
     }),
@@ -89,6 +99,8 @@ export const makeLiveNotificationsRpcService = (eventBus?: EventBus): Notificati
   create: (data) => mutate(eventBus, (db) => db.createNotification(data)),
   setRead: (id, read) => mutate(eventBus, (db) => db.setNotificationRead(id, read)),
   markAllRead: () => mutate(eventBus, (db) => db.markAllNotificationsRead()),
+  markSessionRead: (sessionId) =>
+    mutate(eventBus, (db) => db.markSessionNotificationsRead(sessionId)),
   delete: (id) => mutate(eventBus, (db) => db.deleteNotification(id)),
   clear: () => mutate(eventBus, (db) => db.clearNotifications())
 })
@@ -150,6 +162,17 @@ export const makeNotificationsRpcHandlers = (
             catch: (cause) => cause
           })
           return yield* service.markAllRead()
+        })
+    ],
+    [
+      'notifications.markSessionRead',
+      (params) =>
+        Effect.gen(function* () {
+          const { sessionId } = yield* Effect.try({
+            try: () => sessionParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          return yield* service.markSessionRead(sessionId)
         })
     ],
     [

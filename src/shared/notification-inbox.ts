@@ -1,3 +1,6 @@
+/** How long an entry stays in the inbox after it was read. Unread entries stay until seen. */
+export const READ_NOTIFICATION_TTL_MS = 60 * 60 * 1000
+
 /** Server event published after any change to the in-app notification inbox. */
 export const NOTIFICATIONS_CHANGED_CHANNEL = 'notifications:changed'
 

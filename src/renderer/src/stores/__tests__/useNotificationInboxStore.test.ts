@@ -5,6 +5,7 @@ const api = vi.hoisted(() => ({
   list: vi.fn(),
   setRead: vi.fn(),
   markAllRead: vi.fn(),
+  markSessionRead: vi.fn(),
   delete: vi.fn(),
   clear: vi.fn()
 }))
@@ -29,6 +30,7 @@ describe('useNotificationInboxStore', () => {
     vi.clearAllMocks()
     api.setRead.mockResolvedValue(null)
     api.markAllRead.mockResolvedValue(0)
+    api.markSessionRead.mockResolvedValue(0)
     api.delete.mockResolvedValue(true)
     api.clear.mockResolvedValue(0)
     useNotificationInboxStore.setState({ items: [], loaded: false, panelOpen: false })
@@ -87,5 +89,37 @@ describe('useNotificationInboxStore', () => {
     api.delete.mockRejectedValue(new Error('boom'))
     await useNotificationInboxStore.getState().remove('a')
     expect(useNotificationInboxStore.getState().items).toHaveLength(2)
+  })
+
+  it('marks the unread entries of one session read', async () => {
+    useNotificationInboxStore.setState({
+      items: [make('a'), { ...make('b'), session_id: 'a' }, make('c')]
+    })
+    await useNotificationInboxStore.getState().markSessionRead('a')
+    const items = useNotificationInboxStore.getState().items
+    expect(items.filter((i) => i.read_at !== null).map((i) => i.id)).toEqual(['a', 'b'])
+    expect(api.markSessionRead).toHaveBeenCalledWith('a')
+  })
+
+  it('sends nothing when the session has no unread entry', async () => {
+    useNotificationInboxStore.setState({ items: [make('a', '2026-11-19T01:00:00.000Z')] })
+    await useNotificationInboxStore.getState().markSessionRead('a')
+    expect(api.markSessionRead).not.toHaveBeenCalled()
+  })
+
+  it('drops entries read more than an hour ago and keeps the rest', () => {
+    const now = Date.parse('2026-11-19T12:00:00.000Z')
+    useNotificationInboxStore.setState({
+      items: [
+        make('unread'),
+        make('recent', '2026-11-19T11:30:00.000Z'),
+        make('old', '2026-11-19T10:59:00.000Z')
+      ]
+    })
+    useNotificationInboxStore.getState().dropExpired(now)
+    expect(useNotificationInboxStore.getState().items.map((i) => i.id)).toEqual([
+      'unread',
+      'recent'
+    ])
   })
 })

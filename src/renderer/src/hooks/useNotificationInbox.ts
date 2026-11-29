@@ -8,6 +8,10 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { buildInboxNotification, inboxKindForTransition } from '@/lib/notification-inbox-events'
 import { playNotificationSound, soundGroupForKind } from '@/lib/notification-sounds'
 import { visibleSessionId } from '@/lib/visible-session'
+import { useKanbanStore } from '@/stores/useKanbanStore'
+import { useAppViewStore } from '@/stores/useAppViewStore'
+import { useFileViewerStore } from '@/stores/useFileViewerStore'
+import { useDataProjectStore } from '@/stores/useDataProjectStore'
 
 /**
  * Keeps the notification inbox in sync and feeds it: loads the persisted inbox, reloads when
@@ -16,6 +20,10 @@ import { visibleSessionId } from '@/lib/visible-session'
  * Entries come from session-status transitions (the one place every agent kind reports to), so
  * they are recorded whether or not the window is focused — except for the session the user is
  * looking at right now, which they already saw.
+ *
+ * Seeing a session counts as reading it: whenever a session is on screen in the focused window
+ * (opened from the inbox, the sidebar, a tab or a board), its unread entries are marked read.
+ * Read entries are dropped an hour later (READ_NOTIFICATION_TTL_MS).
  *
  * The same events play the notification sounds. The two are separate settings, both off by
  * default: the inbox (Settings → General) and the sounds (Settings → Notifications).
@@ -89,4 +97,32 @@ export function useNotificationInbox(): void {
       offStatus()
     }
   }, [inboxEnabled, soundEnabled])
+
+  useEffect(() => {
+    if (!inboxEnabled) return
+    const markVisibleRead = (): void => {
+      if (!document.hasFocus()) return
+      const sessionId = visibleSessionId()
+      if (sessionId) void useNotificationInboxStore.getState().markSessionRead(sessionId)
+    }
+    // Everything that can change what the main pane shows, plus the inbox itself (an entry
+    // loaded for the session already on screen).
+    const unsubscribes = [
+      useSessionStore.subscribe(markVisibleRead),
+      useKanbanStore.subscribe(markVisibleRead),
+      useAppViewStore.subscribe(markVisibleRead),
+      useFileViewerStore.subscribe(markVisibleRead),
+      useDataProjectStore.subscribe(markVisibleRead),
+      useNotificationInboxStore.subscribe(markVisibleRead)
+    ]
+    window.addEventListener('focus', markVisibleRead)
+    markVisibleRead()
+
+    const expiry = setInterval(() => useNotificationInboxStore.getState().dropExpired(), 60_000)
+    return () => {
+      for (const unsubscribe of unsubscribes) unsubscribe()
+      window.removeEventListener('focus', markVisibleRead)
+      clearInterval(expiry)
+    }
+  }, [inboxEnabled])
 }

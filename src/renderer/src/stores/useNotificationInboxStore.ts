@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { notificationsApi } from '@/api/notifications-api'
-import type { AppNotification } from '@shared/notification-inbox'
+import { READ_NOTIFICATION_TTL_MS, type AppNotification } from '@shared/notification-inbox'
 
 /** Inbox rows kept in memory (the server caps history at the same number). */
 const INBOX_LIMIT = 500
@@ -15,6 +15,10 @@ interface NotificationInboxState {
   /** Read (`read: true`) or mark unread (`read: false`) one notification. */
   setRead: (id: string, read: boolean) => Promise<void>
   markAllRead: () => Promise<void>
+  /** Mark every unread entry about this session read. No request when there is none. */
+  markSessionRead: (sessionId: string) => Promise<void>
+  /** Drop entries read more than READ_NOTIFICATION_TTL_MS ago (the server deletes them too). */
+  dropExpired: (now?: number) => void
   remove: (id: string) => Promise<void>
   clear: () => Promise<void>
 }
@@ -62,6 +66,30 @@ export const useNotificationInboxStore = create<NotificationInboxState>()((set, 
     } catch {
       set({ items: previous })
     }
+  },
+
+  markSessionRead: async (sessionId) => {
+    const previous = get().items
+    if (!previous.some((item) => item.session_id === sessionId && item.read_at === null)) return
+    const readAt = new Date().toISOString()
+    set({
+      items: previous.map((item) =>
+        item.session_id === sessionId && item.read_at === null ? { ...item, read_at: readAt } : item
+      )
+    })
+    try {
+      await notificationsApi.markSessionRead(sessionId)
+    } catch {
+      set({ items: previous })
+    }
+  },
+
+  dropExpired: (now = Date.now()) => {
+    const items = get().items
+    const kept = items.filter(
+      (item) => item.read_at === null || now - Date.parse(item.read_at) < READ_NOTIFICATION_TTL_MS
+    )
+    if (kept.length !== items.length) set({ items: kept })
   },
 
   remove: async (id) => {
