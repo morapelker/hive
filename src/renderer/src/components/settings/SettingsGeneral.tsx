@@ -14,7 +14,12 @@ import openaiIcon from '@/assets/model-icons/openai.svg'
 import { isAgentSdkAvailable } from '@/lib/agent-sdk-availability'
 import { isForceBoardMode } from '@/api/hive-enterprise/client'
 import { resolveAutoPinMode } from '@/lib/auto-pin'
-import { effortBorderLegend, normalizeEffortBorderDisplay } from '@/lib/effort-border'
+import {
+  effortBorderLegend,
+  isDefaultEffort,
+  normalizeEffortBorderDisplay,
+  resolveDefaultEffort
+} from '@/lib/effort-border'
 import { ticketPillClass } from '@/components/kanban/pill'
 import type { AutoPinMode, EffortBorderDisplay, TicketKeyDisplay } from '@/stores/useSettingsStore'
 import { SettingsDevFolder } from './SettingsDevFolder'
@@ -140,6 +145,8 @@ export function SettingsGeneral(): React.JSX.Element {
   const { resetToDefaults: resetShortcuts } = useShortcutStore()
   const effortBorderDisplay = normalizeEffortBorderDisplay(storedEffortBorderDisplay)
   const effortBorderLevels = effortBorderLegend(effortBorderDisplay)
+  // The legend marks the build-mode default; a ticket is compared with its own mode's default.
+  const defaultEffort = useSettingsStore((s) => resolveDefaultEffort(s))
   // Org "Force board mode" policy overrides auto-start (off) and auto-pin
   // (Root branch); both controls are locked while it is active.
   const forceBoardMode = useSettingsStore(isForceBoardMode)
@@ -921,7 +928,8 @@ export function SettingsGeneral(): React.JSX.Element {
         <label className="text-sm font-medium">Effort border</label>
         <p className="text-xs text-muted-foreground">
           The model badge on tickets gets a border coloured by the effort level the ticket was
-          launched with. A ticket with no effort level recorded keeps the plain border.
+          launched with. A ticket launched at your default model&apos;s effort, or with no effort
+          level recorded, keeps the plain border.
         </p>
         <div className="flex gap-2" role="radiogroup" data-testid="effort-border-display">
           {EFFORT_BORDER_DISPLAY_OPTIONS.map((option) => {
@@ -947,15 +955,23 @@ export function SettingsGeneral(): React.JSX.Element {
         </div>
         {effortBorderLevels.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5" data-testid="effort-border-legend">
-            {effortBorderLevels.map((level) => (
-              <span
-                key={level.variant}
-                className={cn(ticketPillClass, 'font-mono text-[9px]', level.className)}
-                data-testid={`effort-border-legend-${level.variant}`}
-              >
-                {level.label}
-              </span>
-            ))}
+            {effortBorderLevels.map((level) => {
+              // The default model's effort gets no border on tickets, so its pill has none.
+              const isDefault = isDefaultEffort(level.variant, defaultEffort)
+              return (
+                <span
+                  key={level.variant}
+                  className={cn(
+                    ticketPillClass,
+                    'font-mono text-[9px]',
+                    !isDefault && level.className
+                  )}
+                  data-testid={`effort-border-legend-${level.variant}`}
+                >
+                  {isDefault ? `${level.label} (default)` : level.label}
+                </span>
+              )
+            })}
           </div>
         )}
       </div>

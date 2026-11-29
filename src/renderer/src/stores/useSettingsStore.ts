@@ -69,7 +69,8 @@ export type AutoPinMode = 'off' | 'root-branch' | 'current-branch'
 /** When the Jira-like ticket key is shown. */
 export type TicketKeyDisplay = 'always' | 'orchestrator' | 'never'
 
-/** Which effort levels colour the border of a ticket's model badge. */
+/** Which effort levels colour the border of a ticket's model badge (the default model's
+ * effort never does). */
 export type EffortBorderDisplay = 'none' | 'ultracode' | 'all'
 export const AUTO_PIN_MODES: readonly AutoPinMode[] = ['off', 'root-branch', 'current-branch']
 export function isAutoPinMode(value: unknown): value is AutoPinMode {
@@ -273,7 +274,8 @@ export interface AppSettings {
   ticketKeyDisplay: TicketKeyDisplay
 
   // The effort-coloured border of the model badge on tickets: off, only for ultracode
-  // launches, or one colour per effort level.
+  // launches, or one colour per effort level. A launch at the default model's effort
+  // always keeps the plain border.
   effortBorderDisplay: EffortBorderDisplay
 
   // Model provider
