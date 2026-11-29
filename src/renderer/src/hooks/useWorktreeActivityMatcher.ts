@@ -29,3 +29,22 @@ export function useWorktreeActivityMatcher(): ((worktreeId: string) => boolean) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStates, sessionStatuses, sessionsByWorktree, connections])
 }
+
+/**
+ * The same filter for connections (by their aggregated agent state). A saved connection
+ * project lists connection instances rather than worktrees, so it is matched through these.
+ */
+export function useConnectionActivityMatcher(): ((connectionId: string) => boolean) | null {
+  const activeStates = useFilterStore((s) => s.activeActivityStates)
+  const sessionStatuses = useWorktreeStatusStore((s) => s.sessionStatuses)
+  const sessionsByConnection = useSessionStore((s) => s.sessionsByConnection)
+  const connections = useConnectionStore((s) => s.connections)
+
+  return useMemo(() => {
+    if (activeStates.length === 0) return null
+    return (connectionId: string): boolean => {
+      const status = useWorktreeStatusStore.getState().getConnectionStatus(connectionId)
+      return activeStates.includes(statusToActivityState(status))
+    }
+  }, [activeStates, sessionStatuses, sessionsByConnection, connections])
+}

@@ -1,5 +1,6 @@
 import { useKanbanStore } from '@/stores/useKanbanStore'
 import { useAppViewStore, type AppView } from '@/stores/useAppViewStore'
+import { leaveDataProjectThen } from '@/stores/store-coordination'
 
 /**
  * Leave every board surface (and top-nav app view) so the main pane shows a session.
@@ -14,16 +15,20 @@ import { useAppViewStore, type AppView } from '@/stores/useAppViewStore'
  */
 /**
  * Open (or close, if already open) a top-nav app view. Opening one also closes the boards, so
- * only a single nav row is active and the board does not come back behind the view.
+ * only a single nav row is active and the board does not come back behind the view. Opening
+ * covers an open data project, so its staged table edits ask first, as for the Pinned Board.
  */
 export function toggleAppViewExclusive(view: AppView): void {
-  const app = useAppViewStore.getState()
-  if (app.activeAppView !== view) {
+  if (useAppViewStore.getState().activeAppView === view) {
+    useAppViewStore.getState().closeAppView()
+    return
+  }
+  leaveDataProjectThen(() => {
     const kanban = useKanbanStore.getState()
     kanban.closeBoardView()
     kanban.closePinnedBoard()
-  }
-  app.toggleAppView(view)
+    useAppViewStore.getState().openAppView(view)
+  })
 }
 
 export function leaveBoardViews(): void {

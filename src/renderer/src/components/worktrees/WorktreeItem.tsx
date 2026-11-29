@@ -1,4 +1,5 @@
 import { memo, useCallback, useState, useRef, useEffect, useMemo } from 'react'
+import { useAppViewStore } from '@/stores/useAppViewStore'
 import { revealLabel } from '@/lib/platform'
 import {
   Link,
@@ -471,6 +472,8 @@ export const WorktreeItem = memo(function WorktreeItem({
     selectWorktree(worktree.id)
     selectProject(worktree.project_id)
     useWorktreeStatusStore.getState().clearWorktreeUnread(worktree.id)
+    // Also when it was already selected: the click asks for this worktree, not the Agents board.
+    useAppViewStore.getState().closeAppView()
   }
 
   const handleOpenInTerminal = useCallback(async (): Promise<void> => {

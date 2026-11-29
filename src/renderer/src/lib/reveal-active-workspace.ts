@@ -1,9 +1,19 @@
+import { create } from 'zustand'
 import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useFilterStore } from '@/stores/useFilterStore'
 import { useLayoutStore } from '@/stores/useLayoutStore'
 import { useProjectStore } from '@/stores/useProjectStore'
+import { useSpaceStore } from '@/stores/useSpaceStore'
 import { useWorktreeStore } from '@/stores/useWorktreeStore'
 import { CARD_SURFACE_REVEAL, REVEAL_TOP_INSET } from '@/components/sidebar/orca-sidebar'
+
+/**
+ * A connection reveal is waiting for: the Connections section keeps its collapsed state
+ * itself, so it watches this and expands when the connection is one of its rows.
+ */
+export const useRevealRequestStore = create<{ connectionId: string | null }>(() => ({
+  connectionId: null
+}))
 
 const HIGHLIGHT_MS = 1500
 const FIND_ATTEMPTS = 12
@@ -56,6 +66,8 @@ export async function revealActiveWorkspace(): Promise<boolean> {
 
   let testId: string | null = null
   let projectId: string | null = null
+  // Projects the workspace belongs to: it is listed in a space that has any of them.
+  let spaceProjectIds: string[] = []
 
   if (selectedWorktreeId) {
     testId = `worktree-item-${selectedWorktreeId}`
@@ -65,8 +77,21 @@ export async function revealActiveWorkspace(): Promise<boolean> {
         break
       }
     }
+    if (projectId) spaceProjectIds = [projectId]
   } else if (selectedConnectionId) {
     testId = `connection-item-${selectedConnectionId}`
+    const connection = useConnectionStore
+      .getState()
+      .connections.find((c) => c.id === selectedConnectionId)
+    if (connection?.saved_project_id) {
+      // An instance of a saved connection is listed under that project: expand it.
+      projectId = connection.saved_project_id
+      spaceProjectIds = [projectId]
+    } else {
+      // An ad-hoc connection is in the Connections section, which may be collapsed.
+      useRevealRequestStore.setState({ connectionId: selectedConnectionId })
+      spaceProjectIds = connection?.members?.map((m) => m.project_id) ?? []
+    }
   }
   if (!testId) return false
 
@@ -83,6 +108,17 @@ export async function revealActiveWorkspace(): Promise<boolean> {
     filters.clearAll()
   }
 
+  // A space that does not list the workspace hides it: show all projects instead.
+  const spaces = useSpaceStore.getState()
+  if (
+    spaces.activeSpaceId !== null &&
+    !spaceProjectIds.some((id) =>
+      (spaces.projectSpaceMap[id] ?? []).includes(spaces.activeSpaceId as string)
+    )
+  ) {
+    spaces.setActiveSpace(null)
+  }
+
   if (projectId) {
     const projects = useProjectStore.getState()
     if (!projects.expandedProjectIds.has(projectId)) projects.toggleProjectExpanded(projectId)
@@ -93,9 +129,11 @@ export async function revealActiveWorkspace(): Promise<boolean> {
     await nextFrame()
     const el = findWorkspaceElement(testId)
     if (el) {
+      useRevealRequestStore.setState({ connectionId: null })
       scrollAndHighlight(el)
       return true
     }
   }
+  useRevealRequestStore.setState({ connectionId: null })
   return false
 }

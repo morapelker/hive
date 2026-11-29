@@ -7,6 +7,7 @@ import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
 import type { AgentStatusRecord } from '@shared/agent-status-history'
 
 const FLUSH_DELAY_MS = 500
+const RETRY_DELAY_MS = 5000
 
 /**
  * Keeps the Agents board across restarts: loads what earlier runs saved, and saves every
@@ -28,12 +29,25 @@ export function useAgentStatusPersistence(): void {
       upserts.clear()
       removes.clear()
       agentStatusApi.sync(batch).catch(() => {
-        // Best effort: the next change to these sessions saves them again.
+        // Put the batch back, unless a newer change for the same session came in meanwhile,
+        // and try again a little later.
+        for (const r of batch.upserts) {
+          if (!upserts.has(r.session_id) && !removes.has(r.session_id)) upserts.set(r.session_id, r)
+        }
+        for (const id of batch.removes) {
+          if (!upserts.has(id)) removes.add(id)
+        }
+        if (!disposed) retry()
       })
     }
 
     const schedule = (): void => {
       if (timer === null) timer = setTimeout(flush, FLUSH_DELAY_MS)
+    }
+
+    let disposed = false
+    const retry = (): void => {
+      if (timer === null) timer = setTimeout(flush, RETRY_DELAY_MS)
     }
 
     let prev = useWorktreeStatusStore.getState().sessionStatuses
@@ -79,6 +93,7 @@ export function useAgentStatusPersistence(): void {
       window.removeEventListener('pagehide', flushNow)
       unsubscribe()
       unsubscribeActive()
+      disposed = true
       flushNow()
     }
   }, [])

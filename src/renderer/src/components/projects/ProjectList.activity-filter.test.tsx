@@ -10,6 +10,8 @@ import { useProjectStore } from '@/stores/useProjectStore'
 import { useDataProjectStore } from '@/stores/useDataProjectStore'
 import { useSpaceStore } from '@/stores/useSpaceStore'
 import { useFilterStore } from '@/stores/useFilterStore'
+import { useConnectionStore } from '@/stores/useConnectionStore'
+import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
 import { sampleGitProject } from '@/components/data-projects/data-project.sample'
 
 vi.mock('./ProjectItem', () => ({
@@ -30,7 +32,11 @@ beforeEach(() => {
     request: (async (method: string) => {
       switch (method) {
         case 'db.project.getAll':
-          return [sampleGitProject('a', 0), sampleGitProject('b', 1)]
+          return [
+            sampleGitProject('a', 0),
+            sampleGitProject('b', 1),
+            sampleGitProject('conn', 2, { kind: 'connection' })
+          ]
         case 'dataProjects.list':
         case 'db.space.list':
         case 'db.space.getAllAssignments':
@@ -84,5 +90,27 @@ describe('activity filter empty state', () => {
       'No matching projects'
     )
     expect(screen.queryByTestId('clear-activity-filter')).not.toBeInTheDocument()
+  })
+})
+
+describe('activity filter and saved connection projects', () => {
+  it('keeps a connection project whose connection matches, and hides the others', async () => {
+    useConnectionStore.setState({
+      connections: [{ id: 'c1', saved_project_id: 'conn', members: [] }] as never
+    })
+    const real = useWorktreeStatusStore.getState().getConnectionStatus
+    useWorktreeStatusStore.setState({
+      getConnectionStatus: (id: string) => (id === 'c1' ? 'working' : null)
+    } as never)
+    try {
+      render(<ProjectList onAddProject={vi.fn()} filterQuery="" />)
+      await screen.findByTestId('project-item-conn')
+      act(() => useFilterStore.getState().toggleActivityState('running'))
+      await waitFor(() => expect(screen.queryByTestId('project-item-a')).not.toBeInTheDocument())
+      expect(screen.getByTestId('project-item-conn')).toBeInTheDocument()
+    } finally {
+      useWorktreeStatusStore.setState({ getConnectionStatus: real } as never)
+      useConnectionStore.setState({ connections: [] })
+    }
   })
 })

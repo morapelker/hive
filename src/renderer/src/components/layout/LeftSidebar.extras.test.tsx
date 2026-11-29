@@ -37,12 +37,13 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useAppViewStore } from '@/stores/useAppViewStore'
 import { useFilterStore } from '@/stores/useFilterStore'
 
-const extras = (on: boolean): void =>
+const extras = (on: boolean): void => {
   useSettingsStore.setState({
     showAgentsBoard: on,
     showActivityFilter: on,
     showRevealWorkspace: on
   })
+}
 
 describe('LeftSidebar optional extras', () => {
   beforeEach(() => {

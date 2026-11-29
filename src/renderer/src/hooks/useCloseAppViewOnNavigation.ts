@@ -5,11 +5,13 @@ import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useSessionStore } from '@/stores/useSessionStore'
 import { useKanbanStore } from '@/stores/useKanbanStore'
 import { useDataProjectStore } from '@/stores/useDataProjectStore'
+import { useFileViewerStore } from '@/stores/useFileViewerStore'
 
 /**
  * Closes the active top-nav app view (Agents) whenever something else
- * takes the main pane: a different worktree, connection, session or data project, or a board
- * being OPENED. Centralised here so every existing "go to session" path works without knowing
+ * takes the main pane: a different worktree, connection, session or data project, a file, diff
+ * or context editor, or a board being OPENED. (Clicking the worktree or connection that is
+ * already selected closes it in the click handler: nothing changes here then.) Centralised here so every existing "go to session" path works without knowing
  * about app views.
  *
  * Boards are watched for turning ON only. Opening an app view closes the boards itself (so
@@ -23,6 +25,9 @@ export function useCloseAppViewOnNavigation(): void {
   const isBoardViewActive = useKanbanStore((s) => s.isBoardViewActive)
   const isPinnedBoardActive = useKanbanStore((s) => s.isPinnedBoardActive)
   const selectedDataProjectId = useDataProjectStore((s) => s.selectedDataProjectId)
+  const activeFilePath = useFileViewerStore((s) => s.activeFilePath)
+  const activeDiff = useFileViewerStore((s) => s.activeDiff)
+  const contextEditorWorktreeId = useFileViewerStore((s) => s.contextEditorWorktreeId)
 
   const isFirstRun = useRef(true)
   const previousBoards = useRef({ board: isBoardViewActive, pinned: isPinnedBoardActive })
@@ -41,6 +46,13 @@ export function useCloseAppViewOnNavigation(): void {
     isTiledSessionsActive,
     selectedDataProjectId
   ])
+
+  // A file, diff or context editor opening (closing one leaves the view as it is).
+  useEffect(() => {
+    if (activeFilePath || activeDiff || contextEditorWorktreeId) {
+      useAppViewStore.getState().closeAppView()
+    }
+  }, [activeFilePath, activeDiff, contextEditorWorktreeId])
 
   // A board opening (not closing).
   useEffect(() => {

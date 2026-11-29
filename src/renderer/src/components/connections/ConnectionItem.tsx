@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useRef } from 'react'
+import { useAppViewStore } from '@/stores/useAppViewStore'
 import { revealLabel } from '@/lib/platform'
 import {
   Archive,
@@ -387,6 +388,8 @@ export function ConnectionItem({
 
   const handleClick = (): void => {
     selectConnection(connection.id)
+    // Also when it was already selected: the click asks for this connection, not the Agents board.
+    useAppViewStore.getState().closeAppView()
   }
 
   const handleOpenInTerminal = useCallback(async (): Promise<void> => {

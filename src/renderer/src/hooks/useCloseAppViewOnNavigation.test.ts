@@ -4,6 +4,8 @@ import { toggleAppViewExclusive } from '@/lib/board-navigation'
 import { useAppViewStore } from '@/stores/useAppViewStore'
 import { useKanbanStore } from '@/stores/useKanbanStore'
 import { useSessionStore } from '@/stores/useSessionStore'
+import { useFileViewerStore } from '@/stores/useFileViewerStore'
+import { registerDataProjectLeaveGuard } from '@/stores/store-coordination'
 import { useCloseAppViewOnNavigation } from './useCloseAppViewOnNavigation'
 
 describe('app views and the boards share the main pane', () => {
@@ -41,5 +43,30 @@ describe('app views and the boards share the main pane', () => {
     act(() => toggleAppViewExclusive('agents'))
     expect(useAppViewStore.getState().activeAppView).toBeNull()
     expect(useKanbanStore.getState().isPinnedBoardActive).toBe(true)
+  })
+
+  it('opening a file or a diff closes the app view', () => {
+    renderHook(() => useCloseAppViewOnNavigation())
+    act(() => toggleAppViewExclusive('agents'))
+    act(() => useFileViewerStore.setState({ activeFilePath: '/repo/a/README.md' }))
+    expect(useAppViewStore.getState().activeAppView).toBeNull()
+    act(() => useFileViewerStore.setState({ activeFilePath: null }))
+  })
+
+  it('opening Agents over a data project with staged edits asks first', () => {
+    let pending: (() => void) | null = null
+    registerDataProjectLeaveGuard((proceed) => {
+      pending = proceed
+      return true
+    })
+    try {
+      act(() => toggleAppViewExclusive('agents'))
+      // Nothing changes until the user answers.
+      expect(useAppViewStore.getState().activeAppView).toBeNull()
+      act(() => pending?.())
+      expect(useAppViewStore.getState().activeAppView).toBe('agents')
+    } finally {
+      registerDataProjectLeaveGuard(() => false)
+    }
   })
 })

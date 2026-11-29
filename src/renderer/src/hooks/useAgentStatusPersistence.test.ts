@@ -91,4 +91,29 @@ describe('useAgentStatusPersistence', () => {
     expect(useAgentHistoryStore.getState().superseded.has('old')).toBe(true)
     expect((sync.mock.calls[0] as unknown[])[0]).toEqual({ upserts: [], removes: ['old'] })
   })
+
+  it('keeps a batch that could not be saved and tries again', () => {
+    sync.mockRejectedValueOnce(new Error('connection lost'))
+    renderHook(() => useAgentStatusPersistence())
+    act(() => {
+      useWorktreeStatusStore.setState({
+        sessionStatuses: { a: { status: 'completed', timestamp: 3 } }
+      })
+    })
+    act(() => {
+      vi.advanceTimersByTime(600)
+    })
+    expect(sync).toHaveBeenCalledTimes(1)
+    // Let the rejection settle, then the retry fires.
+    return Promise.resolve().then(() => {
+      act(() => {
+        vi.advanceTimersByTime(5000)
+      })
+      expect(sync).toHaveBeenCalledTimes(2)
+      expect((sync.mock.calls[1] as unknown[])[0]).toEqual({
+        upserts: [{ session_id: 'a', status: 'completed', updated_at: 3 }],
+        removes: []
+      })
+    })
+  })
 })

@@ -23,7 +23,10 @@ import { useDataProjectStore } from '@/stores/useDataProjectStore'
 import { DataProjectItem } from '@/components/data-projects/DataProjectItem'
 import { describeDataProjectTarget } from '@/components/data-projects/data-project-ui'
 import type { DataProject } from '@shared/data-projects/types'
-import { useWorktreeActivityMatcher } from '@/hooks/useWorktreeActivityMatcher'
+import {
+  useConnectionActivityMatcher,
+  useWorktreeActivityMatcher
+} from '@/hooks/useWorktreeActivityMatcher'
 import { sidebarPerfFlags } from '@/lib/sidebar-perf-flags'
 import { pickSearchAutoExpandIds } from '@/lib/search-auto-expand'
 import {
@@ -161,6 +164,7 @@ export function ProjectList({
 
   // "View activity" filter (running / needs attention / done / idle); null when off.
   const activityMatcher = useWorktreeActivityMatcher()
+  const connectionActivityMatcher = useConnectionActivityMatcher()
   const hasActivityFilter = activityMatcher !== null
 
   // One filter pass over both kinds: a data project matches on its name or host/database and
@@ -195,12 +199,18 @@ export function ProjectList({
       projectSpaceMap: spaceMap
     })
     if (!activityMatcher) return filtered
-    // "View activity": keep only git projects that have at least one matching worktree.
-    return filtered.filter(
-      (row) =>
-        row.project.entry.kind === 'project' &&
-        (worktreesByProject.get(row.project.entry.id) ?? []).some((w) => activityMatcher(w.id))
-    )
+    // "View activity": keep only projects with at least one matching worktree, or for a saved
+    // connection project, one matching connection instance. Data projects have no agents.
+    return filtered.filter((row) => {
+      const entry = row.project.entry
+      if (entry.kind !== 'project') return false
+      if (entry.item.kind === 'connection') {
+        return connections.some(
+          (c) => c.saved_project_id === entry.id && !!connectionActivityMatcher?.(c.id)
+        )
+      }
+      return (worktreesByProject.get(entry.id) ?? []).some((w) => activityMatcher(w.id))
+    })
   }, [
     mergedEntries,
     dataProjects,
@@ -209,6 +219,8 @@ export function ProjectList({
     projectSpaceMap,
     activeLanguages,
     activityMatcher,
+    connectionActivityMatcher,
+    connections,
     worktreesByProject
   ])
 
