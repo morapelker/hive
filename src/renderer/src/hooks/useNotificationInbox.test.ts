@@ -10,6 +10,7 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useSessionStore } from '@/stores/useSessionStore'
 import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
 import { useNotificationInboxStore } from '@/stores/useNotificationInboxStore'
+import { useKanbanStore } from '@/stores/useKanbanStore'
 
 vi.mock('@/lib/notification-sounds', () => ({
   playNotificationSound: vi.fn(),
@@ -27,7 +28,10 @@ beforeEach(() => {
     pendingFollowUpMessages: new Map(),
     activeSessionId: null
   } as never)
-  useWorktreeStatusStore.setState({ sessionStatuses: { s1: { status: 'working' } } } as never)
+  useWorktreeStatusStore.setState({
+    sessionStatuses: { s1: { status: 'working' } },
+    sessionApiErrors: {}
+  } as never)
 })
 
 afterEach(() => {
@@ -67,5 +71,37 @@ describe('useNotificationInbox', () => {
       kind: 'session_completed',
       session_id: 's1'
     })
+  })
+
+  it('records no "finished" entry for a turn the Claude SDK reported as failed', () => {
+    useSettingsStore.setState({ showNotificationsInbox: true, notificationSoundEnabled: true })
+    renderHook(() => useNotificationInbox())
+    act(() => useWorktreeStatusStore.setState({ sessionApiErrors: { s1: 'overloaded' } }))
+    finish()
+    expect(notificationsApi.create).not.toHaveBeenCalled()
+    expect(playNotificationSound).not.toHaveBeenCalled()
+  })
+
+  it('still records the active session while a board covers it', () => {
+    useSettingsStore.setState({ showNotificationsInbox: true })
+    useSessionStore.setState({ activeSessionId: 's1', activePinnedSessionId: null } as never)
+    useKanbanStore.setState({ isBoardViewActive: true })
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    try {
+      renderHook(() => useNotificationInbox())
+      finish()
+      expect(notificationsApi.create).toHaveBeenCalledTimes(1)
+    } finally {
+      useKanbanStore.setState({ isBoardViewActive: false })
+    }
+  })
+
+  it('skips the session the user is looking at', () => {
+    useSettingsStore.setState({ showNotificationsInbox: true })
+    useSessionStore.setState({ activeSessionId: 's1' } as never)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    renderHook(() => useNotificationInbox())
+    finish()
+    expect(notificationsApi.create).not.toHaveBeenCalled()
   })
 })

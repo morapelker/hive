@@ -7,6 +7,7 @@ import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { buildInboxNotification, inboxKindForTransition } from '@/lib/notification-inbox-events'
 import { playNotificationSound, soundGroupForKind } from '@/lib/notification-sounds'
+import { visibleSessionId } from '@/lib/visible-session'
 
 /**
  * Keeps the notification inbox in sync and feeds it: loads the persisted inbox, reloads when
@@ -44,18 +45,17 @@ export function useNotificationInbox(): void {
         // A failed turn is not "completed", and a session about to send its next queued
         // follow-up is not done yet (same rule as the native notification).
         if (kind === 'session_completed') {
-          if (entry.apiError) continue
+          // The Claude SDK keeps its error apart and then reports a plain "completed".
+          if (entry.apiError || state.sessionApiErrors[sessionId] !== undefined) continue
           if ((sessions.pendingFollowUpMessages.get(sessionId)?.length ?? 0) > 0) continue
         }
         // The user is looking right at it.
-        if (document.hasFocus() && sessions.activeSessionId === sessionId) continue
+        if (document.hasFocus() && visibleSessionId() === sessionId) continue
 
         const session = sessions.getSessionById(sessionId)
         if (!session) continue
         const project = useProjectStore.getState().projects.find((p) => p.id === session.project_id)
 
-        // A session on another machine gets its inbox entry from the Hive there, which files
-        // it whether or not this window is connected. Filing one here too would double it.
         if (inboxEnabled) {
           void notificationsApi
             .create(

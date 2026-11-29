@@ -82,6 +82,15 @@ export async function saveCustomSound(
     reader.onerror = () => reject(new Error('Could not read the file'))
     reader.readAsDataURL(file)
   })
+  // A file Web Audio cannot decode would play nothing: refuse it and keep the previous sound.
+  const ctx = getAudioContext()
+  if (ctx) {
+    try {
+      await ctx.decodeAudioData(dataUrlBytes(dataUrl).buffer)
+    } catch {
+      throw new Error('This file cannot be played. Try a WAV, MP3 or M4A file.')
+    }
+  }
   const sound: CustomSound = { name: file.name, dataUrl }
   decodedCustom.clear()
   try {
@@ -90,6 +99,20 @@ export async function saveCustomSound(
     throw new Error('Could not store the file (storage is full)')
   }
   return sound
+}
+
+function dataUrlBytes(dataUrl: string): Uint8Array<ArrayBuffer> {
+  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+}
+
+/** The built-in sound each slot falls back to when its custom file is missing or unplayable. */
+export const DEFAULT_SOUND: Record<
+  NotificationSoundGroup,
+  Exclude<NotificationSoundChoice, 'none' | 'custom'>
+> = {
+  done: 'chime',
+  attention: 'ping'
 }
 
 // ── Playback ──
@@ -173,9 +196,7 @@ async function playCustom(custom: CustomSound, volume: number): Promise<void> {
   await ctx.resume().catch(() => {})
   let buffer = decodedCustom.get(custom.dataUrl)
   if (!buffer) {
-    const base64 = custom.dataUrl.slice(custom.dataUrl.indexOf(',') + 1)
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
-    buffer = await ctx.decodeAudioData(bytes.buffer)
+    buffer = await ctx.decodeAudioData(dataUrlBytes(custom.dataUrl).buffer)
     decodedCustom.set(custom.dataUrl, buffer)
   }
   const source = ctx.createBufferSource()
@@ -197,8 +218,14 @@ export function playNotificationSound(
   if (clamped === 0) return
   try {
     if (choice === 'custom') {
+      // The file lives in this browser only; another client sharing the settings may not
+      // have it. Fall back to the slot's built-in sound rather than staying silent.
       const custom = getCustomSound(group)
-      if (custom) void playCustom(custom, clamped).catch(() => {})
+      if (!custom) {
+        playPreset(DEFAULT_SOUND[group], clamped)
+        return
+      }
+      void playCustom(custom, clamped).catch(() => playPreset(DEFAULT_SOUND[group], clamped))
       return
     }
     playPreset(choice, clamped)

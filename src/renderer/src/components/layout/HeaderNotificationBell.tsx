@@ -125,9 +125,10 @@ export function HeaderNotificationBell(): React.JSX.Element {
   const clear = useNotificationInboxStore((s) => s.clear)
   const unreadCount = useNotificationInboxStore(selectUnreadCount)
 
-  const handleOpen = (notification: AppNotification): void => {
+  const handleOpen = async (notification: AppNotification): Promise<void> => {
     if (notification.read_at === null) void setRead(notification.id, true)
-    if (openNotificationTarget(notification)) {
+    const opened = await openNotificationTarget(notification).catch(() => false)
+    if (opened) {
       setPanelOpen(false)
     } else {
       toast.info('That session is no longer available')
@@ -201,7 +202,7 @@ export function HeaderNotificationBell(): React.JSX.Element {
               <NotificationRow
                 key={notification.id}
                 notification={notification}
-                onOpen={handleOpen}
+                onOpen={(notification) => void handleOpen(notification)}
               />
             ))
           )}

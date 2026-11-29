@@ -1,4 +1,4 @@
-import { cleanup, render, screen, fireEvent } from '@testing-library/react'
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppNotification } from '@shared/notification-inbox'
 
@@ -46,7 +46,7 @@ describe('HeaderNotificationBell', () => {
     api.markAllRead.mockResolvedValue(0)
     api.delete.mockResolvedValue(true)
     api.clear.mockResolvedValue(0)
-    navigation.openNotificationTarget.mockReturnValue(true)
+    navigation.openNotificationTarget.mockResolvedValue(true)
     useNotificationInboxStore.setState({ items: [], loaded: true, panelOpen: false })
   })
   afterEach(() => cleanup())
@@ -94,7 +94,7 @@ describe('HeaderNotificationBell', () => {
     expect(screen.getByTestId('notification-row-a').getAttribute('data-unread')).toBe('true')
   })
 
-  it('opens the session, marks it read and closes the panel when a row is clicked', () => {
+  it('opens the session, marks it read and closes the panel when a row is clicked', async () => {
     useNotificationInboxStore.setState({ items: [make('a')], panelOpen: true })
     render(<HeaderNotificationBell />)
     fireEvent.click(screen.getByText('"a" needs your answer'))
@@ -102,14 +102,16 @@ describe('HeaderNotificationBell', () => {
       expect.objectContaining({ session_id: 'a' })
     )
     expect(api.setRead).toHaveBeenCalledWith('a', true)
-    expect(useNotificationInboxStore.getState().panelOpen).toBe(false)
+    await waitFor(() => expect(useNotificationInboxStore.getState().panelOpen).toBe(false))
   })
 
-  it('keeps the panel open when the target no longer exists', () => {
-    navigation.openNotificationTarget.mockReturnValue(false)
+  it('keeps the panel open when the target no longer exists', async () => {
+    navigation.openNotificationTarget.mockResolvedValue(false)
     useNotificationInboxStore.setState({ items: [make('a')], panelOpen: true })
     render(<HeaderNotificationBell />)
     fireEvent.click(screen.getByText('"a" needs your answer'))
+    await waitFor(() => expect(navigation.openNotificationTarget).toHaveBeenCalled())
+    await Promise.resolve()
     expect(useNotificationInboxStore.getState().panelOpen).toBe(true)
   })
 

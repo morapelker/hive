@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
+  DEFAULT_SOUND,
   NOTIFICATION_SOUND_CHOICES,
   clearCustomSound,
   getCustomSound,
@@ -19,8 +20,6 @@ interface SoundPickerProps {
   label: string
   description: string
   value: NotificationSoundChoice
-  /** What the slot goes back to when its custom file is removed while selected. */
-  fallback: NotificationSoundChoice
   volume: number
   onChange: (choice: NotificationSoundChoice) => void
   testId: string
@@ -32,7 +31,6 @@ function SoundPicker({
   label,
   description,
   value,
-  fallback,
   volume,
   onChange,
   testId
@@ -59,7 +57,7 @@ function SoundPicker({
     clearCustomSound(group)
     setCustomSound(null)
     // A slot pointing at the removed file would be silent: fall back to a preset.
-    if (value === 'custom') onChange(fallback)
+    if (value === 'custom') onChange(DEFAULT_SOUND[group])
   }
 
   return (
@@ -210,7 +208,6 @@ export function SettingsNotifications(): React.JSX.Element {
           label="Agent finished"
           description="A session completed its work"
           value={doneSound}
-          fallback="chime"
           volume={volume}
           onChange={(choice) => updateSetting('notificationSoundDone', choice)}
           testId="notification-sound-done"
@@ -220,7 +217,6 @@ export function SettingsNotifications(): React.JSX.Element {
           label="Agent needs you"
           description="A question, permission, command approval or plan is waiting"
           value={attentionSound}
-          fallback="ping"
           volume={volume}
           onChange={(choice) => updateSetting('notificationSoundAttention', choice)}
           testId="notification-sound-attention"
