@@ -3,7 +3,8 @@
  * URL to the redirect back to the app's loopback callback:
  *
  *   open Chrome → type the email, submit → ask the code server for the code
- *   that email triggers → type it, submit → wait 2 s, click "Authorize" → redirect
+ *   that email triggers → type it, submit → wait 2 s, hover "Authorize", 1 s later
+ *   click it → redirect
  *
  * The loopback server in login-service.ts stays the single source of truth for
  * success: this driver never touches the OAuth code. It only moves the page
@@ -57,8 +58,18 @@ const EMAIL_SUBMIT_TIMEOUT_MS = 20_000
 const CODE_SUBMIT_TIMEOUT_MS = 20_000
 /** The Authorize button arms ~700 ms after load; allow for slow data loading. */
 const CONSENT_TIMEOUT_MS = 30_000
-/** Once Authorize is clickable, hold off this long before pressing it. */
-const AUTHORIZE_CLICK_DELAY_MS = 2_000
+/** Once Authorize is clickable, hold off this long before moving the pointer onto it. */
+const AUTHORIZE_HOVER_DELAY_MS = 2_000
+/**
+ * How long the pointer rests on Authorize before the press. The button ignores
+ * a press that was not preceded by a real hover, so this pause is load-bearing.
+ */
+const AUTHORIZE_HOVER_HOLD_MS = 1_000
+/** The pointer travels to a hover target in this many moves, this far apart. */
+const POINTER_GLIDE_STEPS = 8
+const POINTER_GLIDE_STEP_MS = 15
+/** A button counts as "still under the pointer" within this many pixels. */
+const HOVER_TOLERANCE_PX = 2
 /** After clicking Authorize: the redirect to the loopback callback. */
 const REDIRECT_TIMEOUT_MS = 20_000
 /** Give the probe (login_methods) time to flip the primary button to SSO before we submit. */
@@ -99,6 +110,10 @@ interface Point {
   y: number
 }
 
+type LocatedButton = Point & { disabled: boolean }
+
+const AUTHORIZE_BUTTON = { textPattern: /^authorize$/i }
+
 /** Thrown internally to unwind the flow when the login was cancelled/resolved. */
 class StopDriving extends Error {
   constructor(readonly reason: 'cancelled' | 'resolved' | 'browser-closed') {
@@ -133,6 +148,8 @@ class DriverSession {
   private targetId: string | null = null
   private closed = false
   private sawCallback = false
+  /** Where the last trusted mouse event left the pointer, if it has moved at all. */
+  private pointer: Point | null = null
   private readonly abort = new AbortController()
 
   constructor(
@@ -335,11 +352,32 @@ class DriverSession {
     this.stage('authorizing')
     const deadline = Date.now() + CONSENT_TIMEOUT_MS
     await this.waitForAuthorizeArmed(deadline)
-    await sleep(AUTHORIZE_CLICK_DELAY_MS)
-    // The page can move on during the pause (a re-render, the user clicking
-    // Authorize themselves): only press a button that is still there and armed.
-    await this.waitForAuthorizeArmed(deadline)
-    await this.click({ textPattern: /^authorize$/i })
+    await sleep(AUTHORIZE_HOVER_DELAY_MS)
+    for (;;) {
+      // The page can move on during a pause (a re-render, the user clicking
+      // Authorize themselves): only act on a button that is still there and armed.
+      await this.waitForAuthorizeArmed(deadline)
+      const hovered = await this.locateArmed(AUTHORIZE_BUTTON)
+      if (hovered) {
+        await this.hoverAt(hovered)
+        await sleep(AUTHORIZE_HOVER_HOLD_MS)
+        // Press only the button the pointer has been resting on. If it moved
+        // meanwhile, hover it where it is now first — unless the page has had
+        // its time, when a press without the full hover beats no press at all.
+        const button = await this.locateArmed(AUTHORIZE_BUTTON)
+        const stillUnderPointer =
+          !!button &&
+          Math.abs(button.x - hovered.x) <= HOVER_TOLERANCE_PX &&
+          Math.abs(button.y - hovered.y) <= HOVER_TOLERANCE_PX
+        if (button && (stillUnderPointer || Date.now() >= deadline)) {
+          await this.clickAt(button)
+          return
+        }
+        if (button) continue
+      }
+      if (Date.now() >= deadline) throw new Error('The Authorize button never became available')
+      await sleep(PROBE_INTERVAL_MS)
+    }
   }
 
   /** Resolves once the consent page shows a clickable Authorize button. */
@@ -486,9 +524,7 @@ class DriverSession {
   }
 
   private async clickSubmit(textPattern: RegExp): Promise<void> {
-    const located = await this.evaluate<(Point & { disabled: boolean }) | null>(
-      locateClickableExpression({ selectors: SUBMIT_BUTTON_SELECTORS, textPattern })
-    )
+    const located = await this.locate({ selectors: SUBMIT_BUTTON_SELECTORS, textPattern })
     if (located && !located.disabled) {
       await this.clickAt(located)
       return
@@ -498,21 +534,68 @@ class DriverSession {
   }
 
   private async click(options: { selectors?: string[]; textPattern?: RegExp }): Promise<void> {
-    const located = await this.evaluate<(Point & { disabled: boolean }) | null>(
-      locateClickableExpression(options)
-    )
+    const located = await this.locate(options)
     if (!located) throw new Error('The expected button is not on the page')
     if (located.disabled) throw new Error('The expected button is disabled')
     await this.clickAt(located)
   }
 
-  private async clickAt(point: Point): Promise<void> {
-    const base = { x: point.x, y: point.y, button: 'left', clickCount: 1 }
+  /** Scrolls the button into view and returns its viewport centre; null when it is not on the page. */
+  private locate(options: {
+    selectors?: string[]
+    textPattern?: RegExp
+  }): Promise<LocatedButton | null> {
+    return this.evaluate<LocatedButton>(locateClickableExpression(options))
+  }
+
+  /** Like `locate`, but null as well when the button is there and disabled. */
+  private async locateArmed(options: {
+    selectors?: string[]
+    textPattern?: RegExp
+  }): Promise<Point | null> {
+    const located = await this.locate(options)
+    return located && !located.disabled ? located : null
+  }
+
+  /**
+   * Bring the pointer to rest on `point` without pressing, travelling there in a
+   * few trusted moves the way a hand would rather than appearing on the spot.
+   */
+  private async hoverAt(point: Point): Promise<void> {
+    // A pointer already resting on the spot leaves and comes back: without
+    // travel there is no hover for the page to see.
+    const resting =
+      !!this.pointer &&
+      Math.abs(this.pointer.x - point.x) <= HOVER_TOLERANCE_PX &&
+      Math.abs(this.pointer.y - point.y) <= HOVER_TOLERANCE_PX
+    const from =
+      this.pointer && !resting
+        ? this.pointer
+        : { x: Math.max(0, point.x - 160), y: Math.max(0, point.y - 120) }
+    for (let step = 1; step < POINTER_GLIDE_STEPS; step++) {
+      const progress = step / POINTER_GLIDE_STEPS
+      await this.movePointer({
+        x: Math.round(from.x + (point.x - from.x) * progress),
+        y: Math.round(from.y + (point.y - from.y) * progress)
+      })
+      await sleep(POINTER_GLIDE_STEP_MS)
+      this.throwIfStopped()
+    }
+    await this.movePointer(point)
+  }
+
+  private async movePointer(point: Point): Promise<void> {
     await this.sendSession('Input.dispatchMouseEvent', {
       type: 'mouseMoved',
       x: point.x,
       y: point.y
     })
+    this.pointer = { x: point.x, y: point.y }
+  }
+
+  private async clickAt(point: Point): Promise<void> {
+    const base = { x: point.x, y: point.y, button: 'left', clickCount: 1 }
+    await this.movePointer(point)
     await this.sendSession('Input.dispatchMouseEvent', { ...base, type: 'mousePressed' })
     await this.sendSession('Input.dispatchMouseEvent', { ...base, type: 'mouseReleased' })
   }
