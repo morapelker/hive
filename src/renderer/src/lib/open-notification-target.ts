@@ -50,26 +50,42 @@ function openLoaded(sessionId: string): boolean {
 
 /**
  * A session known only from the database (after a restart, or in a connection not opened
- * yet): load its scope, or reopen it when its tab was closed, then activate it.
+ * yet): load its scope, or restore its tab when it was closed, then activate it. Loading takes
+ * a moment; if the user picks another worktree or connection meanwhile, the session is left
+ * unselected rather than pulling them back (or becoming the other scope's active tab).
  */
 async function openSaved(saved: Session): Promise<boolean> {
   const sessions = useSessionStore.getState()
   const closed = saved.status === 'completed'
+  let stillSelected: () => boolean
   if (saved.worktree_id) {
-    if (!worktreeExists(saved.project_id, saved.worktree_id)) return false
-    enterWorktree(saved.project_id, saved.worktree_id)
-    if (closed) return (await sessions.reopenSession(saved.id, saved.worktree_id)).success
-    await sessions.loadSessions(saved.worktree_id, saved.project_id)
+    const worktreeId = saved.worktree_id
+    if (!worktreeExists(saved.project_id, worktreeId)) return false
+    enterWorktree(saved.project_id, worktreeId)
+    if (closed) {
+      const reopened = await sessions.reopenSession(saved.id, worktreeId, { activate: false })
+      if (!reopened.success) return false
+    } else {
+      await sessions.loadSessions(worktreeId, saved.project_id)
+    }
+    stillSelected = () => useWorktreeStore.getState().selectedWorktreeId === worktreeId
   } else if (saved.connection_id) {
     const connectionId = saved.connection_id
     if (!useConnectionStore.getState().connections.some((c) => c.id === connectionId)) return false
     enterConnection(connectionId)
-    if (closed) return (await sessions.reopenConnectionSession(saved.id, connectionId)).success
-    await sessions.loadConnectionSessions(connectionId)
+    if (closed) {
+      const reopened = await sessions.reopenConnectionSession(saved.id, connectionId, {
+        activate: false
+      })
+      if (!reopened.success) return false
+    } else {
+      await sessions.loadConnectionSessions(connectionId)
+    }
+    stillSelected = () => useConnectionStore.getState().selectedConnectionId === connectionId
   } else {
     return false
   }
-  useSessionStore.getState().setActiveSession(saved.id)
+  if (stillSelected()) useSessionStore.getState().setActiveSession(saved.id)
   return true
 }
 

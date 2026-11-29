@@ -15,10 +15,12 @@ const sessions = vi.hoisted(() => ({
 }))
 const worktrees = vi.hoisted(() => ({
   worktreesByProject: new Map<string, { id: string }[]>(),
+  selectedWorktreeId: null as string | null,
   selectWorktree: vi.fn()
 }))
 const connections = vi.hoisted(() => ({
   connections: [] as { id: string }[],
+  selectedConnectionId: null as string | null,
   selectConnection: vi.fn()
 }))
 const projects = vi.hoisted(() => ({ selectProject: vi.fn() }))
@@ -50,9 +52,17 @@ describe('openNotificationTarget', () => {
     db.get.mockReset().mockResolvedValue(null)
     board.leaveBoardViews.mockImplementation(record('leaveBoardViews'))
     projects.selectProject.mockImplementation(record('selectProject'))
-    worktrees.selectWorktree.mockImplementation(record('selectWorktree'))
+    worktrees.selectedWorktreeId = null
+    connections.selectedConnectionId = null
+    worktrees.selectWorktree.mockImplementation((id: string) => {
+      worktrees.selectedWorktreeId = id
+      calls.push('selectWorktree')
+    })
     sessions.setActiveWorktree.mockImplementation(record('setActiveWorktree'))
-    connections.selectConnection.mockImplementation(record('selectConnection'))
+    connections.selectConnection.mockImplementation((id: string) => {
+      connections.selectedConnectionId = id
+      calls.push('selectConnection')
+    })
     sessions.setActiveConnection.mockImplementation(record('setActiveConnection'))
     sessions.setActiveSession.mockImplementation(record('setActiveSession'))
     sessions.loadSessions.mockImplementation(async () => record('loadSessions')())
@@ -107,13 +117,50 @@ describe('openNotificationTarget', () => {
     expect(sessions.setActiveSession).toHaveBeenCalledWith('s1')
   })
 
-  it('reopens a closed worktree session instead of selecting a missing tab', async () => {
+  it('reopens a closed worktree session, then activates it', async () => {
     worktrees.worktreesByProject = new Map([['p1', [{ id: 'w1' }]]])
     db.get.mockResolvedValue({ id: 's1', project_id: 'p1', worktree_id: 'w1', status: 'completed' })
     await expect(
       openNotificationTarget({ project_id: 'p1', worktree_id: 'w1', session_id: 's1' })
     ).resolves.toBe(true)
-    expect(sessions.reopenSession).toHaveBeenCalledWith('s1', 'w1')
+    expect(sessions.reopenSession).toHaveBeenCalledWith('s1', 'w1', { activate: false })
+    expect(calls.slice(-2)).toEqual(['reopenSession', 'setActiveSession'])
+  })
+
+  it('leaves a newer selection alone when the user switches worktrees while it loads', async () => {
+    worktrees.worktreesByProject = new Map([['p1', [{ id: 'w1' }]]])
+    db.get.mockResolvedValue({ id: 's1', project_id: 'p1', worktree_id: 'w1', status: 'active' })
+    sessions.loadSessions.mockImplementation(async () => {
+      worktrees.selectedWorktreeId = 'w2'
+    })
+    await openNotificationTarget({ project_id: 'p1', worktree_id: 'w1', session_id: 's1' })
+    expect(calls).not.toContain('setActiveSession')
+  })
+
+  it('does the same for a closed session being reopened', async () => {
+    worktrees.worktreesByProject = new Map([['p1', [{ id: 'w1' }]]])
+    db.get.mockResolvedValue({ id: 's1', project_id: 'p1', worktree_id: 'w1', status: 'completed' })
+    sessions.reopenSession.mockImplementation(async () => {
+      worktrees.selectedWorktreeId = 'w2'
+      return { success: true }
+    })
+    await openNotificationTarget({ project_id: 'p1', worktree_id: 'w1', session_id: 's1' })
+    expect(calls).not.toContain('setActiveSession')
+  })
+
+  it('does the same for a connection the user leaves while it loads', async () => {
+    connections.connections = [{ id: 'c1' }]
+    db.get.mockResolvedValue({
+      id: 's9',
+      project_id: 'p1',
+      worktree_id: null,
+      connection_id: 'c1',
+      status: 'active'
+    })
+    sessions.loadConnectionSessions.mockImplementation(async () => {
+      connections.selectedConnectionId = 'c2'
+    })
+    await openNotificationTarget({ project_id: 'p1', worktree_id: null, session_id: 's9' })
     expect(calls).not.toContain('setActiveSession')
   })
 
