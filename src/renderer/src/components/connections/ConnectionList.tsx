@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useRevealRequestStore } from '@/lib/reveal-active-workspace'
 import { Link } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useConnectionStore, useFilterStore, useProjectStore, useSpaceStore } from '@/stores'
@@ -83,6 +84,14 @@ export function ConnectionList(): React.JSX.Element | null {
       setIsCollapsed(false)
     }
   }, [isCollapsed, pendingRenameConnectionId, visibleConnections])
+
+  // "Reveal active workspace" asked for a connection in this collapsed section: expand it.
+  const revealConnectionId = useRevealRequestStore((s) => s.connectionId)
+  useEffect(() => {
+    if (isCollapsed && revealConnectionId && visibleConnections.some((c) => c.id === revealConnectionId)) {
+      setIsCollapsed(false)
+    }
+  }, [isCollapsed, revealConnectionId, visibleConnections])
 
   if (visibleConnections.length === 0 || connectionModeActive) {
     return null

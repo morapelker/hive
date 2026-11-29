@@ -104,6 +104,9 @@ export function SettingsGeneral(): React.JSX.Element {
     tipsEnabled,
     breedType,
     showModelIcons,
+    showAgentsBoard,
+    showActivityFilter,
+    showRevealWorkspace,
     showRecentProjects,
     ticketKeyDisplay,
     showModelProvider,
@@ -698,6 +701,85 @@ export function SettingsGeneral(): React.JSX.Element {
             className={cn(
               'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
               showModelIcons ? 'translate-x-4' : 'translate-x-0'
+            )}
+          />
+        </button>
+      </div>
+
+      {/* Sidebar extras */}
+      <div className="flex items-center justify-between">
+        <div>
+          <label className="text-sm font-medium">Agents board</label>
+          <p className="text-xs text-muted-foreground">
+            Show Agents in the sidebar: every agent across projects, grouped by running, needs you and done
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-checked={showAgentsBoard}
+          onClick={() => updateSetting('showAgentsBoard', !showAgentsBoard)}
+          className={cn(
+            'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
+            showAgentsBoard ? 'bg-primary' : 'bg-muted'
+          )}
+          data-testid="show-agents-board-toggle"
+        >
+          <span
+            className={cn(
+              'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
+              showAgentsBoard ? 'translate-x-4' : 'translate-x-0'
+            )}
+          />
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between">
+        <div>
+          <label className="text-sm font-medium">Activity filter</label>
+          <p className="text-xs text-muted-foreground">
+            Show a button in the sidebar header that filters worktrees by what their agent is doing
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-checked={showActivityFilter}
+          onClick={() => updateSetting('showActivityFilter', !showActivityFilter)}
+          className={cn(
+            'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
+            showActivityFilter ? 'bg-primary' : 'bg-muted'
+          )}
+          data-testid="show-activity-filter-toggle"
+        >
+          <span
+            className={cn(
+              'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
+              showActivityFilter ? 'translate-x-4' : 'translate-x-0'
+            )}
+          />
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between">
+        <div>
+          <label className="text-sm font-medium">Reveal active workspace</label>
+          <p className="text-xs text-muted-foreground">
+            Show a button in the sidebar header (and enable ⌘⇧H) that scrolls to the active worktree and highlights it
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-checked={showRevealWorkspace}
+          onClick={() => updateSetting('showRevealWorkspace', !showRevealWorkspace)}
+          className={cn(
+            'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
+            showRevealWorkspace ? 'bg-primary' : 'bg-muted'
+          )}
+          data-testid="show-reveal-workspace-toggle"
+        >
+          <span
+            className={cn(
+              'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
+              showRevealWorkspace ? 'translate-x-4' : 'translate-x-0'
             )}
           />
         </button>

@@ -22,6 +22,7 @@ import { useClaudeCliStatusListener } from '@/hooks/useClaudeCliStatusListener'
 import { useShellCommandStatusListener } from '@/hooks/useShellCommandStatusListener'
 import { useClaudeLiveUsageListener } from '@/hooks/useClaudeLiveUsageListener'
 import { useNotificationNavigation } from '@/hooks/useNotificationNavigation'
+import { useAgentStatusPersistence } from '@/hooks/useAgentStatusPersistence'
 import { useDeepLinkNavigation } from '@/hooks/useDeepLinkNavigation'
 import { useWindowFocusRefresh } from '@/hooks/useWindowFocusRefresh'
 import { useWorktreeWatcher } from '@/hooks/useWorktreeWatcher'
@@ -164,6 +165,8 @@ export function AppLayout({ children }: AppLayoutProps): React.JSX.Element {
   useClaudeLiveUsageListener()
   // Navigate to session when native notification is clicked
   useNotificationNavigation()
+  // Save agent statuses so the Agents board can show them after a restart
+  useAgentStatusPersistence()
   // Open a worktree or connection from a hive:// link (e.g. Raycast)
   useDeepLinkNavigation()
   // Refresh git statuses when window regains focus

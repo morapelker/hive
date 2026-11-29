@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { ActivityState } from '@/lib/activity-state'
 
 // --- Colon-command registry ---
 
@@ -24,6 +25,10 @@ export const COLON_COMMANDS: ColonCommand[] = [
 
 interface FilterState {
   activeLanguages: string[]
+  /** "View activity" filter: only worktrees whose agent state is in this set (empty = all). */
+  activeActivityStates: ActivityState[]
+  toggleActivityState: (state: ActivityState) => void
+  clearActivityStates: () => void
   /** Live input value — updates on every keystroke, drives the search field. */
   filterQuery: string
   /** Trailing-debounced copy of filterQuery — drives project filtering so
@@ -41,6 +46,14 @@ let filterDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
 export const useFilterStore = create<FilterState>()((set) => ({
   activeLanguages: [],
+  activeActivityStates: [],
+  toggleActivityState: (activity) =>
+    set((state) => ({
+      activeActivityStates: state.activeActivityStates.includes(activity)
+        ? state.activeActivityStates.filter((a) => a !== activity)
+        : [...state.activeActivityStates, activity]
+    })),
+  clearActivityStates: () => set({ activeActivityStates: [] }),
   filterQuery: '',
   debouncedFilterQuery: '',
   addLanguage: (lang) =>
@@ -72,6 +85,11 @@ export const useFilterStore = create<FilterState>()((set) => ({
       clearTimeout(filterDebounceTimer)
       filterDebounceTimer = null
     }
-    set({ activeLanguages: [], filterQuery: '', debouncedFilterQuery: '' })
+    set({
+      activeLanguages: [],
+      activeActivityStates: [],
+      filterQuery: '',
+      debouncedFilterQuery: ''
+    })
   }
 }))

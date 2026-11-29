@@ -1,6 +1,12 @@
 import { deleteAttachment } from '../services/attachment-storage'
 import type { AgentSdk } from '@shared/types/agent-sdk'
 import { parseProjectShellCommands } from '@shared/lib/shell-commands'
+import {
+  AGENT_STATUS_HISTORY_LIMIT,
+  AGENT_STATUS_RETENTION_MS,
+  type AgentStatusHistoryRow,
+  type AgentStatusSync
+} from '@shared/agent-status-history'
 import { emitDbChanged, withDbChangeBatch } from '../services/db-change-events'
 import {
   SAVED_TICKET_LABELS_MAX,
@@ -76,6 +82,7 @@ import { Worker as NodeWorker } from 'node:worker_threads'
 import {
   DATA_PROJECT_TABLES_SQL,
   DOCUMENT_FLOW_TABLES_SQL,
+  AGENT_STATUS_TABLES_SQL,
   MIGRATIONS,
   TICKET_LABELS_TABLES_SQL,
   VOICE_HISTORY_TABLES_SQL
@@ -913,6 +920,7 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     // After the document-flow tables: the key backfill reads document_runs / document_run_items.
     this.ensureTicketKeys()
     this.ensureTicketLabelTables()
+    this.ensureAgentStatusTables()
     this.ensureDataProjectTables()
   }
 
@@ -927,6 +935,11 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
   /** Idempotently ensure the voice dictation history table exists (repair for the v48 migration). */
   private ensureVoiceHistoryTable(): void {
     this.getDb().exec(VOICE_HISTORY_TABLES_SQL)
+  }
+
+  /** Idempotently ensure the saved agent-status table exists (repair for v65). */
+  private ensureAgentStatusTables(): void {
+    this.getDb().exec(AGENT_STATUS_TABLES_SQL)
   }
 
   /**
@@ -5067,6 +5080,39 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       | Record<string, unknown>
       | undefined
     return row ? this.mapKanbanTicketRow(row) : null
+  }
+
+  // Saved agent statuses behind the Agents board (survive a restart).
+
+  /** Upsert changed statuses and drop cleared ones, in one transaction. */
+  syncAgentStatuses(sync: AgentStatusSync): void {
+    const db = this.getDb()
+    const upsert = db.prepare(
+      `INSERT INTO agent_session_status (session_id, status, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`
+    )
+    const remove = db.prepare('DELETE FROM agent_session_status WHERE session_id = ?')
+    db.transaction(() => {
+      for (const r of sync.upserts) upsert.run(r.session_id, r.status, r.updated_at)
+      for (const id of sync.removes) remove.run(id)
+    })()
+  }
+
+  /** Statuses newer than the retention window, joined with their session. Older rows are pruned. */
+  listAgentStatusHistory(now = Date.now()): AgentStatusHistoryRow[] {
+    const db = this.getDb()
+    const cutoff = now - AGENT_STATUS_RETENTION_MS
+    db.prepare('DELETE FROM agent_session_status WHERE updated_at < ?').run(cutoff)
+    return db
+      .prepare(
+        `SELECT a.session_id, a.status, a.updated_at, s.name, s.worktree_id, s.project_id,
+                s.connection_id, s.model_id, s.agent_sdk, s.session_type
+           FROM agent_session_status a
+           JOIN sessions s ON s.id = a.session_id
+          ORDER BY a.updated_at DESC
+          LIMIT ?`
+      )
+      .all(AGENT_STATUS_HISTORY_LIMIT) as AgentStatusHistoryRow[]
   }
 
   getKanbanTicketByExternalId(

@@ -86,6 +86,11 @@ import {
   type SessionProfilerOpsRpcService
 } from './domains/session-profiler-ops'
 import {
+  makeAgentStatusRpcHandlers,
+  makeLiveAgentStatusRpcService,
+  type AgentStatusRpcService
+} from './domains/agent-status'
+import {
   makeFavoriteTicketsRpcHandlers,
   makeLiveFavoriteTicketsRpcService,
   type FavoriteTicketsRpcService
@@ -217,6 +222,7 @@ export interface RpcContext {
   readonly documentFlow?: DocumentFlowRpcService
   readonly favoriteTickets?: FavoriteTicketsRpcService
   readonly fileOps?: FileOpsRpcService
+  readonly agentStatus?: AgentStatusRpcService
   readonly fileTreeOps?: FileTreeOpsRpcService
   readonly gitOps?: GitOpsRpcService
   readonly githubOps?: GithubOpsRpcService
@@ -308,6 +314,7 @@ const makeDefaultRpcHandlers = (context: RpcContext): ReadonlyMap<string, RpcHan
       context.favoriteTickets ?? makeLiveFavoriteTicketsRpcService()
     ),
     ...makeFileOpsRpcHandlers(context.fileOps ?? makeLiveFileOpsRpcService()),
+    ...makeAgentStatusRpcHandlers(context.agentStatus ?? makeLiveAgentStatusRpcService()),
     ...makeFileTreeOpsRpcHandlers(context.fileTreeOps ?? makeLiveFileTreeOpsRpcService()),
     ...makeGitOpsRpcHandlers(
       context.gitOps ?? makeLiveGitOpsRpcService({ eventBus: context.eventBus })

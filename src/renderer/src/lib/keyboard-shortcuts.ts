@@ -192,6 +192,13 @@ export const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
     category: 'git',
     defaultBinding: { key: 'l', modifiers: ['meta', 'shift'] }
   },
+  {
+    id: 'nav:reveal-active-workspace',
+    label: 'Reveal Active Workspace',
+    description: 'Scroll the sidebar to the active worktree or connection and highlight it',
+    category: 'navigation',
+    defaultBinding: { key: 'h', modifiers: ['meta', 'shift'] }
+  },
 
   // Sidebar shortcuts
   {

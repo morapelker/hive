@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 64
+export const CURRENT_SCHEMA_VERSION = 65
 
 /**
  * "Implement document" flow (v55). `document_runs` is one spec document turned into tickets
@@ -207,6 +207,26 @@ export const TICKET_LABELS_TABLES_SQL = `
 export const TICKET_LABELS_TABLES_DROP_SQL = `
   DROP INDEX IF EXISTS idx_ticket_labels_name_key;
   DROP TABLE IF EXISTS ticket_labels;
+`
+
+/**
+ * Last reported agent status per session (v65), so the Agents board survives a restart.
+ * Statuses otherwise live only in memory. No foreign key on purpose: a row is dropped by age,
+ * and the board joins `sessions` when reading, so a deleted session simply stops matching.
+ * `updated_at` is epoch milliseconds.
+ */
+export const AGENT_STATUS_TABLES_SQL = `
+  CREATE TABLE IF NOT EXISTS agent_session_status (
+    session_id TEXT PRIMARY KEY,
+    status     TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_agent_session_status_updated ON agent_session_status(updated_at);
+`
+
+export const AGENT_STATUS_TABLES_DROP_SQL = `
+  DROP INDEX IF EXISTS idx_agent_session_status_updated;
+  DROP TABLE IF EXISTS agent_session_status;
 `
 
 /**
@@ -1191,5 +1211,11 @@ DROP TABLE IF EXISTS diff_comments;`
     up: `-- NOTE: ALTER TABLE for saved_usage_accounts.org_uuid is handled idempotently by
          -- safeAddColumn() in database.ts to avoid "duplicate column" errors.`,
     down: `-- SQLite cannot drop columns; this is a no-op for safety`
+  },
+  {
+    version: 65,
+    name: 'add_agent_session_status',
+    up: AGENT_STATUS_TABLES_SQL,
+    down: AGENT_STATUS_TABLES_DROP_SQL
   }
 ]

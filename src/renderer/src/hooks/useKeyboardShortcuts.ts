@@ -45,6 +45,7 @@ import type { MenuActionChannel } from '@shared/menu-events'
  */
 const TAB_NAVIGATES_SELECTOR = '[data-tab-navigates], [data-docflow-dialog], [data-db-dialog]'
 import { useDataProjectStore } from '@/stores/useDataProjectStore'
+import { revealActiveWorkspace } from '@/lib/reveal-active-workspace'
 import { filterSidebarEntries, mergeSidebarEntries } from '@/lib/project-filter'
 import { describeDataProjectTarget } from '@/components/data-projects/data-project-ui'
 
@@ -947,6 +948,14 @@ function getShortcutHandlers(
       handler: toggleProjectSwitcher
     },
 
+    {
+      id: 'nav:reveal-active-workspace',
+      binding: getEffectiveBinding('nav:reveal-active-workspace'),
+      allowInInput: true,
+      handler: () => {
+        if (useSettingsStore.getState().showRevealWorkspace) void revealActiveWorkspace()
+      }
+    },
     {
       id: 'nav:toggle-project-expand',
       binding: getEffectiveBinding('nav:toggle-project-expand'),

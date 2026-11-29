@@ -3,6 +3,7 @@ import { sortInstancesBaseLast } from '@/lib/connection-project'
 import { useSidebarConnections } from '@/lib/connection-archive'
 import { ConnectionItem } from '@/components/connections/ConnectionItem'
 import { ManageConnectionWorktreesDialog } from '@/components/connections/ManageConnectionWorktreesDialog'
+import { useConnectionActivityMatcher } from '@/hooks/useWorktreeActivityMatcher'
 
 interface ConnectionInstanceListProps {
   projectId: string
@@ -19,9 +20,16 @@ export function ConnectionInstanceList({
 }: ConnectionInstanceListProps): React.JSX.Element {
   // An instance being archived keeps its row until the last of its worktrees is gone
   const connections = useSidebarConnections()
+  // With the "View activity" filter on, show only the instances that match it.
+  const activityMatcher = useConnectionActivityMatcher()
   const instances = useMemo(
-    () => sortInstancesBaseLast(connections.filter((c) => c.saved_project_id === projectId)),
-    [connections, projectId]
+    () =>
+      sortInstancesBaseLast(
+        connections.filter(
+          (c) => c.saved_project_id === projectId && (!activityMatcher || activityMatcher(c.id))
+        )
+      ),
+    [connections, projectId, activityMatcher]
   )
 
   const [manageConnectionId, setManageConnectionId] = useState<string | null>(null)
