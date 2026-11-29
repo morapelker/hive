@@ -61,6 +61,7 @@ import { HeaderTelegramToggle } from './HeaderTelegramToggle'
 import { HeaderDiscordToggle } from './HeaderDiscordToggle'
 import { HeaderVoiceToggle } from './HeaderVoiceToggle'
 import { HeaderSessionProfiler } from './HeaderSessionProfiler'
+import { HeaderNotificationBell } from './HeaderNotificationBell'
 import { useLifecycleActions } from '@/hooks/useLifecycleActions'
 import { usePinAndActivateSession } from '@/hooks/usePinAndActivateSession'
 import { useConflictFixFlow } from '@/hooks/useConflictFixFlow'
@@ -77,6 +78,7 @@ export function Header(): React.JSX.Element {
     useLayoutStore()
   const { openPanel: openSessionHistory } = useSessionHistoryStore()
   const openSettings = useSettingsStore((s) => s.openSettings)
+  const showNotificationsInbox = useSettingsStore((s) => s.showNotificationsInbox)
   const selectedProjectId = useProjectStore((s) => s.selectedProjectId)
   const projects = useProjectStore((s) => s.projects)
   // An open data project (database client): its own label, and none of the git/worktree
@@ -834,6 +836,7 @@ export function Header(): React.JSX.Element {
         >
           <History className="h-4 w-4" />
         </Button>
+        {showNotificationsInbox && <HeaderNotificationBell />}
         <HeaderTelegramToggle />
         <HeaderDiscordToggle />
         <Tip tipId={settingsTipId} enabled={settingsTipEnabled}>

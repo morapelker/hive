@@ -35,6 +35,7 @@ import { settingsApi } from '@/api/settings-api'
 import type { CustomProjectCommand } from '@/lib/custom-commands'
 import { validateCustomCommand } from '@/lib/custom-commands'
 import { toast } from '@/lib/toast'
+import type { NotificationSoundChoice } from '@/lib/notification-sounds'
 
 // ==========================================
 // Types
@@ -238,6 +239,16 @@ export interface AppSettings {
   showAgentsBoard: boolean
   showActivityFilter: boolean
   showRevealWorkspace: boolean
+  /** Bell in the header with an inbox of agent events; off unless turned on in Settings → General. */
+  showNotificationsInbox: boolean
+  /** Play a sound when an agent finishes or needs you (independent of the inbox). */
+  notificationSoundEnabled: boolean
+  /** 0..1 */
+  notificationSoundVolume: number
+  /** Sound for "an agent finished". */
+  notificationSoundDone: NotificationSoundChoice
+  /** Sound for "an agent needs you" (question, permission, command approval, plan ready). */
+  notificationSoundAttention: NotificationSoundChoice
 
   // Ticket keys (TD-12) on cards and in ticket dialogs: always, only on orchestrator
   // (Implement document) run tickets and their children, or never.
@@ -385,6 +396,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   showAgentsBoard: false,
   showActivityFilter: false,
   showRevealWorkspace: false,
+  showNotificationsInbox: false,
+  notificationSoundEnabled: false,
+  notificationSoundVolume: 0.6,
+  notificationSoundDone: 'chime',
+  notificationSoundAttention: 'ping',
   ticketKeyDisplay: 'always',
   showModelProvider: false,
   showRecentProjects: true,
@@ -636,6 +652,11 @@ function extractSettings(state: SettingsState): AppSettings {
     showAgentsBoard: state.showAgentsBoard,
     showActivityFilter: state.showActivityFilter,
     showRevealWorkspace: state.showRevealWorkspace,
+    showNotificationsInbox: state.showNotificationsInbox,
+    notificationSoundEnabled: state.notificationSoundEnabled,
+    notificationSoundVolume: state.notificationSoundVolume,
+    notificationSoundDone: state.notificationSoundDone,
+    notificationSoundAttention: state.notificationSoundAttention,
     ticketKeyDisplay: state.ticketKeyDisplay,
     showModelProvider: state.showModelProvider,
     showRecentProjects: state.showRecentProjects,
@@ -1066,6 +1087,11 @@ export const useSettingsStore = create<SettingsState>()(
         showAgentsBoard: state.showAgentsBoard,
         showActivityFilter: state.showActivityFilter,
         showRevealWorkspace: state.showRevealWorkspace,
+        showNotificationsInbox: state.showNotificationsInbox,
+        notificationSoundEnabled: state.notificationSoundEnabled,
+        notificationSoundVolume: state.notificationSoundVolume,
+        notificationSoundDone: state.notificationSoundDone,
+        notificationSoundAttention: state.notificationSoundAttention,
         ticketKeyDisplay: state.ticketKeyDisplay,
         showModelProvider: state.showModelProvider,
         showRecentProjects: state.showRecentProjects,

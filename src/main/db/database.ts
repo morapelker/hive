@@ -83,6 +83,7 @@ import {
   DATA_PROJECT_TABLES_SQL,
   DOCUMENT_FLOW_TABLES_SQL,
   AGENT_STATUS_TABLES_SQL,
+  NOTIFICATIONS_TABLES_SQL,
   MIGRATIONS,
   TICKET_LABELS_TABLES_SQL,
   VOICE_HISTORY_TABLES_SQL
@@ -151,7 +152,9 @@ import type {
   SavedUsageAccountUsageUpdate,
   SavedUsageProvider,
   VoiceHistoryRow,
-  VoiceHistoryRowCreate
+  VoiceHistoryRowCreate,
+  AppNotification,
+  AppNotificationCreate
 } from './types'
 import {
   clearPendingDevFolderMove,
@@ -921,6 +924,7 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     this.ensureTicketKeys()
     this.ensureTicketLabelTables()
     this.ensureAgentStatusTables()
+    this.ensureNotificationTables()
     this.ensureDataProjectTables()
   }
 
@@ -940,6 +944,11 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
   /** Idempotently ensure the saved agent-status table exists (repair for v65). */
   private ensureAgentStatusTables(): void {
     this.getDb().exec(AGENT_STATUS_TABLES_SQL)
+  }
+
+  /** Idempotently ensure the notification inbox table exists (repair for v66). */
+  private ensureNotificationTables(): void {
+    this.getDb().exec(NOTIFICATIONS_TABLES_SQL)
   }
 
   /**
@@ -5339,6 +5348,118 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       id
     )
     return this.getKanbanTicket(id)
+  }
+
+  // In-app notification inbox (global). Newest first; capped so history cannot grow forever.
+
+  private static readonly MAX_NOTIFICATIONS = 500
+
+  private mapNotificationRow(row: Record<string, unknown>): AppNotification {
+    return {
+      id: row.id as string,
+      kind: row.kind as AppNotification['kind'],
+      title: row.title as string,
+      body: row.body as string,
+      project_id: (row.project_id as string) ?? null,
+      worktree_id: (row.worktree_id as string) ?? null,
+      session_id: (row.session_id as string) ?? null,
+      created_at: row.created_at as string,
+      read_at: (row.read_at as string) ?? null
+    }
+  }
+
+  listNotifications(limit = 200): AppNotification[] {
+    const rows = this.getDb()
+      .prepare('SELECT * FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?')
+      .all(Math.max(1, Math.min(limit, DatabaseService.MAX_NOTIFICATIONS))) as Record<
+      string,
+      unknown
+    >[]
+    return rows.map((row) => this.mapNotificationRow(row))
+  }
+
+  countUnreadNotifications(): number {
+    const row = this.getDb()
+      .prepare('SELECT COUNT(*) AS count FROM notifications WHERE read_at IS NULL')
+      .get() as { count: number }
+    return row.count
+  }
+
+  createNotification(data: AppNotificationCreate): AppNotification {
+    const db = this.getDb()
+    const id = data.id ?? randomUUID()
+    const createdAt = new Date().toISOString()
+    db.prepare(
+      `INSERT INTO notifications (id, kind, title, body, project_id, worktree_id, session_id, created_at, read_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+    ).run(
+      id,
+      data.kind,
+      data.title,
+      data.body,
+      data.project_id ?? null,
+      data.worktree_id ?? null,
+      data.session_id ?? null,
+      createdAt
+    )
+    // Keep only the newest MAX_NOTIFICATIONS rows.
+    db.prepare(
+      `DELETE FROM notifications WHERE id IN (
+         SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
+       )`
+    ).run(DatabaseService.MAX_NOTIFICATIONS)
+    return this.mapNotificationRow({
+      id,
+      kind: data.kind,
+      title: data.title,
+      body: data.body,
+      project_id: data.project_id ?? null,
+      worktree_id: data.worktree_id ?? null,
+      session_id: data.session_id ?? null,
+      created_at: createdAt,
+      read_at: null
+    })
+  }
+
+  /** Mark one notification read (`read: true`) or unread (`read: false`). */
+  setNotificationRead(id: string, read: boolean): AppNotification | null {
+    const db = this.getDb()
+    const result = db
+      .prepare('UPDATE notifications SET read_at = ? WHERE id = ?')
+      .run(read ? new Date().toISOString() : null, id)
+    if (result.changes === 0) return null
+    const row = db.prepare('SELECT * FROM notifications WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined
+    return row ? this.mapNotificationRow(row) : null
+  }
+
+  markAllNotificationsRead(): number {
+    return this.getDb()
+      .prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL')
+      .run(new Date().toISOString()).changes
+  }
+
+  deleteNotification(id: string): boolean {
+    return this.getDb().prepare('DELETE FROM notifications WHERE id = ?').run(id).changes > 0
+  }
+
+  clearNotifications(): number {
+    return this.getDb().prepare('DELETE FROM notifications').run().changes
+  }
+
+  /** Mark every unread entry about one session read (the user is looking at it). */
+  markSessionNotificationsRead(sessionId: string): number {
+    return this.getDb()
+      .prepare('UPDATE notifications SET read_at = ? WHERE session_id = ? AND read_at IS NULL')
+      .run(new Date().toISOString(), sessionId).changes
+  }
+
+  /** Delete entries read before `cutoff` (ISO timestamp). Unread entries are kept. */
+  deleteNotificationsReadBefore(cutoff: string): number {
+    return this.getDb()
+      .prepare('DELETE FROM notifications WHERE read_at IS NOT NULL AND read_at < ?')
+      .run(cutoff).changes
   }
 
   // Favorite ticket template operations (global, cross-project)

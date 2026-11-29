@@ -24,13 +24,15 @@ import {
   Users,
   Bot,
   Mic,
-  KeyRound
+  KeyRound,
+  Bell
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { isMac } from '@/lib/platform'
 import { SettingsAppearance } from './SettingsAppearance'
 import { SettingsGeneral } from './SettingsGeneral'
+import { SettingsNotifications } from './SettingsNotifications'
 import { SettingsAccounts } from './SettingsAccounts'
 import { SettingsModels } from './SettingsModels'
 import { SettingsVoice } from './SettingsVoice'
@@ -62,6 +64,7 @@ const SECTIONS = [
   { id: 'custom-commands', label: 'Custom Commands', icon: Zap },
   { id: 'custom-providers', label: 'Custom Providers', icon: Bot },
   { id: 'models', label: 'Models', icon: Sparkles },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'voice', label: 'Voice', icon: Mic },
   { id: 'pet', label: 'Pet', icon: Bug },
   { id: 'editor', label: 'Editor', icon: Code },
@@ -148,6 +151,7 @@ export function SettingsModal(): React.JSX.Element {
             {activeSection === 'custom-commands' && <SettingsCustomCommands />}
             {activeSection === 'custom-providers' && <SettingsCustomProviders />}
             {activeSection === 'models' && <SettingsModels />}
+            {activeSection === 'notifications' && <SettingsNotifications />}
             {activeSection === 'voice' && <SettingsVoice />}
             {activeSection === 'pet' && <SettingsPet />}
             {activeSection === 'editor' && <SettingsEditor />}

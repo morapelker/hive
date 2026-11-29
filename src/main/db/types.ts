@@ -912,3 +912,10 @@ export interface VoiceHistoryRowCreate {
   cleaned?: boolean
   speech_model?: string
 }
+
+// In-app notification inbox (global; see NOTIFICATIONS_TABLES_SQL). Shared with the renderer.
+export type {
+  AppNotification,
+  AppNotificationCreate,
+  NotificationKind
+} from '../../shared/notification-inbox'

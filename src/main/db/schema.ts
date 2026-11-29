@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 65
+export const CURRENT_SCHEMA_VERSION = 66
 
 /**
  * "Implement document" flow (v55). `document_runs` is one spec document turned into tickets
@@ -227,6 +227,35 @@ export const AGENT_STATUS_TABLES_SQL = `
 export const AGENT_STATUS_TABLES_DROP_SQL = `
   DROP INDEX IF EXISTS idx_agent_session_status_updated;
   DROP TABLE IF EXISTS agent_session_status;
+`
+
+/**
+ * In-app notification inbox (v66): one row per event worth the user's attention (an agent
+ * finished, asked a question, needs a permission, has a plan ready). No foreign keys on purpose:
+ * the inbox is history and must outlive the sessions, worktrees and projects it points at; the
+ * ids are only used to navigate, and a stale target is handled by the caller. `read_at` NULL
+ * means unread.
+ */
+export const NOTIFICATIONS_TABLES_SQL = `
+  CREATE TABLE IF NOT EXISTS notifications (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    project_id  TEXT,
+    worktree_id TEXT,
+    session_id  TEXT,
+    created_at  TEXT NOT NULL,
+    read_at     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
+  CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(read_at);
+`
+
+export const NOTIFICATIONS_TABLES_DROP_SQL = `
+  DROP INDEX IF EXISTS idx_notifications_read;
+  DROP INDEX IF EXISTS idx_notifications_created;
+  DROP TABLE IF EXISTS notifications;
 `
 
 /**
@@ -1217,5 +1246,11 @@ DROP TABLE IF EXISTS diff_comments;`
     name: 'add_agent_session_status',
     up: AGENT_STATUS_TABLES_SQL,
     down: AGENT_STATUS_TABLES_DROP_SQL
+  },
+  {
+    version: 66,
+    name: 'add_notifications',
+    up: NOTIFICATIONS_TABLES_SQL,
+    down: NOTIFICATIONS_TABLES_DROP_SQL
   }
 ]
