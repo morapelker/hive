@@ -241,7 +241,7 @@ export interface AppSettings {
   showRevealWorkspace: boolean
   /** Bell in the header with an inbox of agent events; off unless turned on in Settings → General. */
   showNotificationsInbox: boolean
-  /** Play a sound when the in-app notification inbox gets a new entry. */
+  /** Play a sound when an agent finishes or needs you (independent of the inbox). */
   notificationSoundEnabled: boolean
   /** 0..1 */
   notificationSoundVolume: number
@@ -397,7 +397,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   showActivityFilter: false,
   showRevealWorkspace: false,
   showNotificationsInbox: false,
-  notificationSoundEnabled: true,
+  notificationSoundEnabled: false,
   notificationSoundVolume: 0.6,
   notificationSoundDone: 'chime',
   notificationSoundAttention: 'ping',

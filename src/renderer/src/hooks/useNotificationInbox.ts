@@ -16,17 +16,21 @@ import { playNotificationSound, soundGroupForKind } from '@/lib/notification-sou
  * they are recorded whether or not the window is focused — except for the session the user is
  * looking at right now, which they already saw.
  *
- * Does nothing while the inbox is turned off (Settings → General).
+ * The same events play the notification sounds. The two are separate settings, both off by
+ * default: the inbox (Settings → General) and the sounds (Settings → Notifications).
  */
 export function useNotificationInbox(): void {
-  const enabled = useSettingsStore((s) => s.showNotificationsInbox)
+  const inboxEnabled = useSettingsStore((s) => s.showNotificationsInbox)
+  const soundEnabled = useSettingsStore((s) => s.notificationSoundEnabled)
   useEffect(() => {
-    if (!enabled) return
-    const store = useNotificationInboxStore.getState()
-    void store.load()
-    const offChanged = notificationsApi.onChanged(() => {
+    if (!inboxEnabled && !soundEnabled) return
+    let offChanged = (): void => {}
+    if (inboxEnabled) {
       void useNotificationInboxStore.getState().load()
-    })
+      offChanged = notificationsApi.onChanged(() => {
+        void useNotificationInboxStore.getState().load()
+      })
+    }
 
     const offStatus = useWorktreeStatusStore.subscribe((state, prev) => {
       if (state.sessionStatuses === prev.sessionStatuses) return
@@ -52,20 +56,22 @@ export function useNotificationInbox(): void {
 
         // A session on another machine gets its inbox entry from the Hive there, which files
         // it whether or not this window is connected. Filing one here too would double it.
-        void notificationsApi
-          .create(
-            buildInboxNotification(kind, {
-              projectName: project?.name ?? 'Hive',
-              sessionName: session.name?.trim() || 'Untitled',
-              projectId: session.project_id,
-              worktreeId: session.worktree_id,
-              sessionId
-            })
-          )
-          .catch(() => {})
+        if (inboxEnabled) {
+          void notificationsApi
+            .create(
+              buildInboxNotification(kind, {
+                projectName: project?.name ?? 'Hive',
+                sessionName: session.name?.trim() || 'Untitled',
+                projectId: session.project_id,
+                worktreeId: session.worktree_id,
+                sessionId
+              })
+            )
+            .catch(() => {})
+        }
 
         const settings = useSettingsStore.getState()
-        if (settings.notificationSoundEnabled) {
+        if (soundEnabled) {
           const group = soundGroupForKind(kind)
           playNotificationSound(
             group === 'attention'
@@ -82,5 +88,5 @@ export function useNotificationInbox(): void {
       offChanged()
       offStatus()
     }
-  }, [enabled])
+  }, [inboxEnabled, soundEnabled])
 }

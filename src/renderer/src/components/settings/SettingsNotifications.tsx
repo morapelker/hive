@@ -153,9 +153,7 @@ export function SettingsNotifications(): React.JSX.Element {
     <div className="space-y-6">
       <div>
         <h3 className="text-base font-medium mb-1">Notifications</h3>
-        <p className="text-sm text-muted-foreground">
-          Sounds for the notification inbox (the bell in the header)
-        </p>
+        <p className="text-sm text-muted-foreground">Sounds when an agent finishes or needs you</p>
       </div>
 
       <div className="flex items-center justify-between">

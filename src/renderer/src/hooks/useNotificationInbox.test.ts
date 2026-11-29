@@ -1,9 +1,11 @@
-// The inbox records nothing (and plays nothing) unless it is turned on in Settings → General.
+// The inbox (Settings → General) and the sounds (Settings → Notifications) are separate
+// switches, both off by default.
 
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useNotificationInbox } from './useNotificationInbox'
 import { notificationsApi } from '@/api/notifications-api'
+import { playNotificationSound } from '@/lib/notification-sounds'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useSessionStore } from '@/stores/useSessionStore'
 import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
@@ -30,7 +32,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
-  useSettingsStore.setState({ showNotificationsInbox: false })
+  vi.mocked(playNotificationSound).mockClear()
+  useSettingsStore.setState({ showNotificationsInbox: false, notificationSoundEnabled: false })
 })
 
 const finish = (): void =>
@@ -39,10 +42,18 @@ const finish = (): void =>
   })
 
 describe('useNotificationInbox', () => {
-  it('records nothing while the inbox is off', () => {
-    useSettingsStore.setState({ showNotificationsInbox: false })
+  it('does nothing with both switches off (the default)', () => {
     renderHook(() => useNotificationInbox())
     finish()
+    expect(notificationsApi.create).not.toHaveBeenCalled()
+    expect(playNotificationSound).not.toHaveBeenCalled()
+  })
+
+  it('plays a sound without recording when only sounds are on', () => {
+    useSettingsStore.setState({ notificationSoundEnabled: true })
+    renderHook(() => useNotificationInbox())
+    finish()
+    expect(playNotificationSound).toHaveBeenCalledTimes(1)
     expect(notificationsApi.create).not.toHaveBeenCalled()
   })
 
@@ -51,6 +62,7 @@ describe('useNotificationInbox', () => {
     renderHook(() => useNotificationInbox())
     finish()
     expect(notificationsApi.create).toHaveBeenCalledTimes(1)
+    expect(playNotificationSound).not.toHaveBeenCalled()
     expect(vi.mocked(notificationsApi.create).mock.calls[0][0]).toMatchObject({
       kind: 'session_completed',
       session_id: 's1'

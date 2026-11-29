@@ -791,7 +791,7 @@ export function SettingsGeneral(): React.JSX.Element {
           <label className="text-sm font-medium">Notifications inbox</label>
           <p className="text-xs text-muted-foreground">
             Show a bell in the header that keeps a list of agent events (finished, question,
-            permission, plan ready), with optional sounds in Settings → Notifications
+            permission, plan ready)
           </p>
         </div>
         <button

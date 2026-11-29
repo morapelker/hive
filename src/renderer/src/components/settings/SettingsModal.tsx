@@ -88,7 +88,6 @@ const SECTIONS = [
 ] as const
 
 export function SettingsModal(): React.JSX.Element {
-  const showNotificationsInbox = useSettingsStore((s) => s.showNotificationsInbox)
   const { isOpen, activeSection, closeSettings, openSettings, setActiveSection } =
     useSettingsStore()
 
@@ -120,11 +119,7 @@ export function SettingsModal(): React.JSX.Element {
               <DialogTitle className="text-[13px] font-semibold">Settings</DialogTitle>
             </div>
             <div className="flex flex-col gap-1 overflow-y-auto min-h-0">
-              {SECTIONS.filter(
-                (section) =>
-                  (section.id !== 'permissions' || isMac()) &&
-                  (section.id !== 'notifications' || showNotificationsInbox)
-              ).map(
+              {SECTIONS.filter((section) => section.id !== 'permissions' || isMac()).map(
                 (section) => {
                   const Icon = section.icon
                   return (
