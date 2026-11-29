@@ -77,11 +77,10 @@ export const useNotificationInboxStore = create<NotificationInboxState>()((set, 
         item.session_id === sessionId && item.read_at === null ? { ...item, read_at: readAt } : item
       )
     })
-    try {
-      await notificationsApi.markSessionRead(sessionId)
-    } catch {
-      set({ items: previous })
-    }
+    // No rollback on failure: restoring the unread entries would change the inbox, which marks
+    // the on-screen session read again right away, in a loop. They come back unread from the
+    // server on the next load and get one more try then.
+    await notificationsApi.markSessionRead(sessionId).catch(() => {})
   },
 
   dropExpired: (now = Date.now()) => {

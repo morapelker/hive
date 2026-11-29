@@ -122,4 +122,19 @@ describe('useNotificationInboxStore', () => {
       'recent'
     ])
   })
+
+  it('sends one request when marking a session read fails, and keeps the entries read', async () => {
+    api.markSessionRead.mockRejectedValue(new Error('offline'))
+    useNotificationInboxStore.setState({ items: [make('a')] })
+    const retried = vi.fn()
+    const unsubscribe = useNotificationInboxStore.subscribe(() => {
+      retried()
+      void useNotificationInboxStore.getState().markSessionRead('a')
+    })
+    await useNotificationInboxStore.getState().markSessionRead('a')
+    await Promise.resolve()
+    unsubscribe()
+    expect(api.markSessionRead).toHaveBeenCalledTimes(1)
+    expect(useNotificationInboxStore.getState().items[0].read_at).not.toBeNull()
+  })
 })
