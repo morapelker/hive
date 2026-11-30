@@ -51,7 +51,13 @@ export async function latestDefaultBase(
   const candidates = [remoteBranch, 'main', 'master'].filter((b): b is string => !!b)
   for (const branch of candidates) {
     try {
-      await git(projectPath, ['fetch', 'origin', branch], NETWORK_TIMEOUT_MS)
+      // An explicit destination: a single-branch clone's fetch mapping would otherwise not
+      // update `origin/<branch>` for any branch but the one it was cloned with.
+      await git(
+        projectPath,
+        ['fetch', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+        NETWORK_TIMEOUT_MS
+      )
     } catch {
       // Offline, or the remote has no such branch: a ref fetched earlier still counts.
     }

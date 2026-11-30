@@ -55,6 +55,19 @@ describe('latestDefaultBase', () => {
     })
   })
 
+  it('follows a new remote default branch in a clone that tracks only main', async () => {
+    const narrow = join(root, 'narrow')
+    git(root, 'clone', '-q', '--single-branch', '--branch', 'main', `file://${origin}`, narrow)
+    git(origin, 'checkout', '-q', '-b', 'develop')
+    commit(origin, 'dev')
+    git(origin, 'symbolic-ref', 'HEAD', 'refs/heads/develop')
+    expect(await latestDefaultBase(narrow, 'main')).toEqual({
+      branch: 'develop',
+      ref: 'origin/develop'
+    })
+    expect(git(narrow, 'log', '-1', '--format=%s', 'origin/develop')).toBe('dev')
+  })
+
   it('leaves out local unpushed commits', async () => {
     commit(clone, 'local')
     expect((await latestDefaultBase(clone, 'main')).ref).toBe('origin/main')
