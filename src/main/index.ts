@@ -153,6 +153,7 @@ import {
   loadCustomCommandsFromFile
 } from './services/custom-commands-file-service'
 import { telegramForwardingService } from './services/telegram-forwarding-service'
+import { startAutomations, stopAutomations } from './services/automations'
 import { cleanupPowerSaveBlocker } from './services/power-save-blocker'
 import {
   emitCloseSessionShortcut,
@@ -672,6 +673,8 @@ app
 
     const databaseService = getDatabase()
     telegramForwardingService.initialize({ db: databaseService, sdkManager })
+    // Scheduled agent runs (Automations view); no-ops until an automation is created.
+    startAutomations({ db: databaseService, sdkManager })
     // Document runs resumed after a reload learn from this that an SDK session's turn ended.
     startSdkTurnRecorder({
       subscribe: (listener) => agentEventBus.subscribe(listener),
@@ -1022,6 +1025,7 @@ wireQuitCleanup({
     { name: 'cleanupFileTreeWatchers', run: () => cleanupFileTreeWatchers() },
     { name: 'cleanupOpenCode', run: () => cleanupOpenCode() },
     { name: 'telegramForwarding', run: () => telegramForwardingService.dispose() },
+    { name: 'automations', run: () => stopAutomations() },
     {
       name: 'telemetryShutdown',
       run: () => {

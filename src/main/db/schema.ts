@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 66
+export const CURRENT_SCHEMA_VERSION = 67
 
 /**
  * "Implement document" flow (v55). `document_runs` is one spec document turned into tickets
@@ -250,6 +250,73 @@ export const NOTIFICATIONS_TABLES_SQL = `
   );
   CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
   CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(read_at);
+`
+
+/**
+ * Automations (v67): scheduled agent runs. `schedule_cron` is the compiled expression the
+ * scheduler evaluates (the preset / time / day columns only round-trip the editor).
+ * `next_run_at` is epoch ms and doubles as the compare-and-swap token that makes a due slot
+ * fire exactly once even when two app instances share the database. Runs keep their worktree
+ * and session ids without foreign keys: history must outlive a deleted worktree.
+ */
+export const AUTOMATIONS_TABLES_SQL = `
+  CREATE TABLE IF NOT EXISTS automations (
+    id                   TEXT PRIMARY KEY,
+    name                 TEXT NOT NULL,
+    project_id           TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    prompt               TEXT NOT NULL,
+    agent_sdk            TEXT NOT NULL,
+    model_provider_id    TEXT,
+    model_id             TEXT,
+    model_variant        TEXT,
+    mode                 TEXT NOT NULL DEFAULT 'build',
+    workspace_mode       TEXT NOT NULL DEFAULT 'new_per_run',
+    worktree_id          TEXT REFERENCES worktrees(id) ON DELETE SET NULL,
+    base_branch          TEXT,
+    schedule_preset      TEXT NOT NULL,
+    schedule_time        TEXT NOT NULL,
+    schedule_day         INTEGER NOT NULL DEFAULT 1,
+    schedule_cron        TEXT NOT NULL,
+    timezone             TEXT NOT NULL,
+    enabled              INTEGER NOT NULL DEFAULT 1,
+    missed_grace_minutes INTEGER NOT NULL DEFAULT 720,
+    next_run_at          INTEGER,
+    last_run_at          INTEGER,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_automations_due ON automations(enabled, next_run_at);
+  CREATE INDEX IF NOT EXISTS idx_automations_project ON automations(project_id);
+
+  CREATE TABLE IF NOT EXISTS automation_runs (
+    id               TEXT PRIMARY KEY,
+    automation_id    TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    run_number       INTEGER NOT NULL,
+    title            TEXT NOT NULL,
+    trigger          TEXT NOT NULL,
+    scheduled_for    INTEGER NOT NULL,
+    status           TEXT NOT NULL,
+    worktree_id      TEXT,
+    session_id       TEXT,
+    output_snapshot  TEXT,
+    error            TEXT,
+    error_code       TEXT,
+    occurrence_count INTEGER NOT NULL DEFAULT 1,
+    created_at       INTEGER NOT NULL,
+    started_at       INTEGER,
+    finished_at      INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_automation_runs_automation ON automation_runs(automation_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_automation_runs_status ON automation_runs(status);
+`
+
+export const AUTOMATIONS_TABLES_DROP_SQL = `
+  DROP INDEX IF EXISTS idx_automation_runs_status;
+  DROP INDEX IF EXISTS idx_automation_runs_automation;
+  DROP TABLE IF EXISTS automation_runs;
+  DROP INDEX IF EXISTS idx_automations_project;
+  DROP INDEX IF EXISTS idx_automations_due;
+  DROP TABLE IF EXISTS automations;
 `
 
 export const NOTIFICATIONS_TABLES_DROP_SQL = `
@@ -1252,5 +1319,13 @@ DROP TABLE IF EXISTS diff_comments;`
     name: 'add_notifications',
     up: NOTIFICATIONS_TABLES_SQL,
     down: NOTIFICATIONS_TABLES_DROP_SQL
+  },
+  {
+    version: 67,
+    name: 'add_automations',
+    // automations.connection_id / automation_runs.connection_id (automations on a connection
+    // project) are added idempotently by safeAddColumn() in database.ts.
+    up: AUTOMATIONS_TABLES_SQL,
+    down: AUTOMATIONS_TABLES_DROP_SQL
   }
 ]

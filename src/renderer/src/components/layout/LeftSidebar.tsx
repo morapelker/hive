@@ -12,7 +12,7 @@ import { leaveDataProjectThen, useDataProjectStore } from '@/stores/useDataProje
 import { useInProgressSessionCount } from '@/hooks/useInProgressSessionCount'
 import { formatBinding, getShortcutDefinition } from '@/lib/keyboard-shortcuts'
 import { ResizeHandle } from './ResizeHandle'
-import { Activity, FolderSearch, KanbanSquare, Link, Loader2 } from 'lucide-react'
+import { Activity, CalendarClock, FolderSearch, KanbanSquare, Link, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -111,6 +111,7 @@ export function LeftSidebar(): React.JSX.Element {
   const usageIndicatorMode = useSettingsStore((s) => s.usageIndicatorMode)
   const usageIndicatorProviders = useSettingsStore((s) => s.usageIndicatorProviders)
   const showAgentsBoard = useSettingsStore((s) => s.showAgentsBoard)
+  const showAutomations = useSettingsStore((s) => s.showAutomations)
   const showActivityFilter = useSettingsStore((s) => s.showActivityFilter)
   const showRevealWorkspace = useSettingsStore((s) => s.showRevealWorkspace)
   const shouldShowUsageIndicator =
@@ -153,7 +154,7 @@ export function LeftSidebar(): React.JSX.Element {
     getShortcutDefinition('nav:toggle-pinned-board')?.defaultBinding
   const pinnedBoardShortcut = pinnedBoardBinding ? formatBinding(pinnedBoardBinding) : undefined
 
-  // Top-nav app view (Agents)
+  // Top-nav app views (Agents, Automations)
   const activeAppView = useAppViewStore((s) => s.activeAppView)
   // Turning an extra off in Settings also undoes what it was doing.
   useEffect(() => {
@@ -161,6 +162,11 @@ export function LeftSidebar(): React.JSX.Element {
       useAppViewStore.getState().closeAppView()
     }
   }, [showAgentsBoard])
+  useEffect(() => {
+    if (!showAutomations && useAppViewStore.getState().activeAppView === 'automations') {
+      useAppViewStore.getState().closeAppView()
+    }
+  }, [showAutomations])
   useEffect(() => {
     if (!showActivityFilter) useFilterStore.getState().clearActivityStates()
   }, [showActivityFilter])
@@ -288,6 +294,15 @@ export function LeftSidebar(): React.JSX.Element {
               active={activeAppView === 'agents'}
               onClick={() => toggleAppViewExclusive('agents')}
               testId="sidebar-nav-agents"
+            />
+          )}
+          {showAutomations && (
+            <SidebarNavRow
+              icon={CalendarClock}
+              label="Automations"
+              active={activeAppView === 'automations'}
+              onClick={() => toggleAppViewExclusive('automations')}
+              testId="sidebar-nav-automations"
             />
           )}
           <SidebarNavRow
