@@ -186,6 +186,43 @@ describe('latestOccurrenceAtOrBefore', () => {
       '2026-11-19T09:00:00.000Z'
     )
   })
+
+  it('finds the latest minute of a long minutely gap quickly', () => {
+    const s = spec('* * * * *')
+    const started = Date.now()
+    const latest = latestOccurrenceAtOrBefore(
+      s,
+      at('2026-10-01T00:00:00Z'),
+      at('2026-11-19T05:20:30Z'),
+      'UTC'
+    )
+    expect(iso(latest)).toBe('2026-11-19T05:20:00.000Z')
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+
+  it('skips back over days the schedule does not run', () => {
+    // Weekdays at 09:00; Sunday 2026-11-22 looks back to Friday the 20th.
+    const s = spec('0 9 * * 1-5')
+    expect(
+      iso(
+        latestOccurrenceAtOrBefore(s, at('2026-11-18T09:00:00Z'), at('2026-11-22T12:00:00Z'), 'UTC')
+      )
+    ).toBe('2026-11-20T09:00:00.000Z')
+  })
+
+  it('works in a zone with an offset', () => {
+    const s = spec('30 8 * * *')
+    expect(
+      iso(
+        latestOccurrenceAtOrBefore(
+          s,
+          at('2026-11-10T06:30:00Z'),
+          at('2026-11-19T07:00:00Z'),
+          'Asia/Jerusalem'
+        )
+      )
+    ).toBe('2026-11-19T06:30:00.000Z')
+  })
 })
 
 describe('previewOccurrences', () => {

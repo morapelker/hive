@@ -5674,14 +5674,37 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
   }
 
   /** On startup: runs that were mid-flight when the app closed can never finish. */
-  failInterruptedAutomationRuns(now: number): number {
+  /** Fail runs left mid-flight by a process that no longer runs the scheduler. */
+  failInterruptedAutomationRuns(now: number, keepIds: string[] = []): number {
+    const keep = keepIds.length ? ` AND id NOT IN (${keepIds.map(() => '?').join(',')})` : ''
     return this.getDb()
       .prepare(
         `UPDATE automation_runs SET status = 'failed', finished_at = ?, error_code = 'interrupted',
            error = 'The app closed while this run was in progress.'
-         WHERE status IN ('dispatching','running','needs_input')`
+         WHERE status IN ('dispatching','running','needs_input')${keep}`
       )
-      .run(now).changes
+      .run(now, ...keepIds).changes
+  }
+
+  /**
+   * Take or renew the scheduler lease. Succeeds when nobody holds it, it has lapsed, or `owner`
+   * already holds it; one statement, so two processes cannot both win.
+   */
+  claimAutomationSchedulerLease(owner: string, now: number, ttlMs: number): boolean {
+    return (
+      this.getDb()
+        .prepare(
+          `INSERT INTO automation_scheduler_lease (id, owner, expires_at) VALUES (1, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at
+           WHERE automation_scheduler_lease.owner = excluded.owner
+              OR automation_scheduler_lease.expires_at <= ?`
+        )
+        .run(owner, now + ttlMs, now).changes > 0
+    )
+  }
+
+  releaseAutomationSchedulerLease(owner: string): void {
+    this.getDb().prepare('DELETE FROM automation_scheduler_lease WHERE owner = ?').run(owner)
   }
 
   /** Keep the newest `keep` finished runs per automation; never drop an active one. */

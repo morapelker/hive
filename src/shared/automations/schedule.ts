@@ -283,8 +283,10 @@ export function nextOccurrenceAfter(
 }
 
 /**
- * The latest run at or before `now`, walking forward from `from` (a known occurrence, usually
- * the stored `next_run_at`). Several missed slots therefore collapse into one.
+ * The latest run at or before `now`, but not before `from` (a known occurrence, usually the
+ * stored `next_run_at`). Several missed slots therefore collapse into one. Searches backwards
+ * from `now` day by day, so a long gap on a minutely schedule costs one day's slots, not one
+ * search per missed minute.
  */
 export function latestOccurrenceAtOrBefore(
   spec: CronSpec,
@@ -292,14 +294,27 @@ export function latestOccurrenceAtOrBefore(
   now: number,
   timezone: string
 ): number {
-  let latest = from
-  // A minutely schedule left for days would take many steps; cap the walk.
-  for (let i = 0; i < 20_000; i++) {
-    const next = nextOccurrenceAfter(spec, latest, timezone)
-    if (next === null || next > now) break
-    latest = next
+  if (now <= from) return from
+  const end = zonedParts(now, timezone)
+  const hours = [...spec.hours].sort((a, b) => b - a)
+  const minutes = [...spec.minutes].sort((a, b) => b - a)
+  for (let offset = 0; offset < SEARCH_DAYS; offset++) {
+    const date = new Date(Date.UTC(end.year, end.month - 1, end.day - offset))
+    const year = date.getUTCFullYear()
+    const month = date.getUTCMonth() + 1
+    const day = date.getUTCDate()
+    // The whole day is before `from`: nothing later than `from` is left to find.
+    if (zonedToUtc(year, month, day, 23, 59, timezone) < from) break
+    if (!dayMatches(spec, month, day, date.getUTCDay())) continue
+    for (const hour of hours) {
+      for (const minute of minutes) {
+        const instant = zonedToUtc(year, month, day, hour, minute, timezone)
+        if (instant > now) continue
+        return instant > from ? instant : from
+      }
+    }
   }
-  return latest
+  return from
 }
 
 /** The next `count` runs after `after`, for the UI preview. */

@@ -157,6 +157,9 @@ export function makeAutomationLauncher({
         projectPath: project.path,
         projectName: project.name,
         branchName: defaultBranch,
+        // Cut from the committed branch: without a baseRef a checked-out branch is duplicated,
+        // copying that checkout's uncommitted and untracked files into the run.
+        baseRef: defaultBranch,
         nameHint
       })
       if (!result.success || !result.worktree) {
@@ -254,6 +257,8 @@ export function makeAutomationLauncher({
           projectPath: project.path,
           projectName: project.name,
           branchName: automation.base_branch || defaultBranch,
+          // See prepareOnConnection: never copy a checkout's unfinished work.
+          baseRef: automation.base_branch || defaultBranch,
           nameHint: automationWorktreeName(automation.name, run.scheduled_for)
         })
         if (!created.success || !created.worktree) {
@@ -292,7 +297,7 @@ export function makeAutomationLauncher({
       }
     },
 
-    async execute(prepared, automation) {
+    async execute(prepared, automation, signal) {
       const model =
         automation.model_provider_id && automation.model_id
           ? {
@@ -350,6 +355,11 @@ export function makeAutomationLauncher({
             // The agent is talking again (a follow-up turn): its next result re-arms the timer.
             cancelSettle()
           }
+        })
+        // The run hit its time limit: stop waiting; `finally` drops the listener.
+        if (signal?.aborted) resolve({ success: false, error: 'Timed out.' })
+        signal?.addEventListener('abort', () => resolve({ success: false, error: 'Timed out.' }), {
+          once: true
         })
       })
 

@@ -86,6 +86,27 @@ describe('useAutomationsStore', () => {
     expect(api.runs).toHaveBeenLastCalledWith('a1', 50)
   })
 
+  it('keeps a selection made while a refresh was loading', async () => {
+    useAutomationsStore.setState({ selectedId: 'a1' })
+    api.list.mockResolvedValue([automation('a1'), automation('a2')])
+    let finishOld!: (runs: AutomationRun[]) => void
+    api.runs.mockImplementation((id: string) =>
+      id === 'a1'
+        ? new Promise((resolve) => (finishOld = resolve))
+        : Promise.resolve([run('r2', { automation_id: 'a2' })])
+    )
+    const refreshing = useAutomationsStore.getState().refresh()
+    await vi.waitFor(() => expect(finishOld).toBeTypeOf('function'))
+    useAutomationsStore.getState().select('a2')
+    finishOld([run('r1')])
+    await refreshing
+    await vi.waitFor(() =>
+      expect(useAutomationsStore.getState().runs.map((r) => r.id)).toEqual(['r2'])
+    )
+    expect(useAutomationsStore.getState().selectedId).toBe('a2')
+    expect(useAutomationsStore.getState().automations).toHaveLength(2)
+  })
+
   it('clears the selection when the selected automation disappears', async () => {
     api.list.mockResolvedValueOnce([automation('a1')])
     await useAutomationsStore.getState().refresh()

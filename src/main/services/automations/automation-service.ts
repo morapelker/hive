@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import {
   isValidTimezone,
   latestOccurrenceAtOrBefore,
@@ -32,7 +33,9 @@ export interface AutomationStore {
   listPendingAutomationRuns(limit: number): AutomationRun[]
   claimAutomationRun(id: string, now: number): boolean
   updateAutomationRun(id: string, patch: AutomationRunUpdate): AutomationRun | null
-  failInterruptedAutomationRuns(now: number): number
+  failInterruptedAutomationRuns(now: number, keepIds?: string[]): number
+  claimAutomationSchedulerLease(owner: string, now: number, ttlMs: number): boolean
+  releaseAutomationSchedulerLease(owner: string): void
   pruneAutomationRuns(automationId: string, keep: number): number
 }
 
@@ -48,15 +51,20 @@ export interface PreparedRun {
 }
 
 /** What actually starts an agent: worktree, session and prompt (see automation-launcher). */
+/** How long to wait for the output snapshot of a run that timed out. */
+const OUTPUT_READ_AFTER_TIMEOUT_MS = 5_000
+
 export interface AutomationLauncher {
   prepare(automation: Automation, run: AutomationRun): Promise<PreparedRun>
   /**
    * Send the prompt and resolve when the agent's turn ENDS. Starting a turn returns at once: the
-   * turn runs in the background and reports through agent events.
+   * turn runs in the background and reports through agent events. `signal` aborts when the run
+   * hits its time limit: stop waiting and drop any event listeners.
    */
   execute(
     prepared: PreparedRun,
-    automation: Automation
+    automation: Automation,
+    signal?: AbortSignal
   ): Promise<{ success: boolean; error?: string }>
   readOutput(prepared: PreparedRun): Promise<string | null>
   abort(prepared: PreparedRun): Promise<void>
@@ -100,6 +108,11 @@ export interface AutomationServiceDeps {
 
 export const DEFAULT_TICK_MS = 30_000
 export const DEFAULT_DISPATCH_MS = 2_000
+/**
+ * How long the scheduler lease lasts without renewal. Renewed on every tick and dispatch, so it
+ * only lapses when the owning process has quit or hung; another process then takes over.
+ */
+export const SCHEDULER_LEASE_MS = 90_000
 export const DEFAULT_MAX_CONCURRENT_RUNS = 3
 
 /** Agent events that mean the run is waiting for a human. */
@@ -122,6 +135,9 @@ export class AutomationService {
   private tickTimer: ReturnType<typeof setInterval> | null = null
   private dispatchTimer: ReturnType<typeof setInterval> | null = null
   private ticking = false
+  /** Identifies this process in the shared scheduler lease. */
+  private readonly ownerId = randomUUID()
+  private ownsLease = false
   /** Run id -> its execution; also the per-automation serialization lock. */
   private readonly inFlight = new Map<string, { automationId: string; promise: Promise<void> }>()
 
@@ -133,14 +149,12 @@ export class AutomationService {
     this.timeoutMs = deps.timeoutMs ?? RUN_TIMEOUT_MS
   }
 
-  /** Begin scheduling. Runs left mid-flight by a previous process are failed first. */
+  /**
+   * Begin scheduling. Only the process holding the database lease schedules and dispatches, so
+   * several Hive instances sharing one database never run the same automation twice.
+   */
   start(): void {
     if (this.tickTimer) return
-    const interrupted = this.deps.store.failInterruptedAutomationRuns(this.now())
-    if (interrupted > 0) {
-      this.deps.log?.info('Failed interrupted automation runs', { count: interrupted })
-      this.deps.onChanged()
-    }
     this.tickTimer = setInterval(() => this.tick(), this.tickMs)
     this.dispatchTimer = setInterval(() => void this.dispatchPending(), this.dispatchMs)
     this.tickTimer.unref?.()
@@ -155,6 +169,37 @@ export class AutomationService {
     if (this.dispatchTimer) clearInterval(this.dispatchTimer)
     this.tickTimer = null
     this.dispatchTimer = null
+    if (this.ownsLease) {
+      this.ownsLease = false
+      try {
+        this.deps.store.releaseAutomationSchedulerLease(this.ownerId)
+      } catch {
+        // The lease lapses on its own.
+      }
+    }
+  }
+
+  /**
+   * Take or renew the scheduler lease. On taking it over, runs the previous owner left mid-flight
+   * are failed: that process has quit or hung (its lease lapsed). This process's own runs stay.
+   */
+  private holdLease(now: number): boolean {
+    const held = this.deps.store.claimAutomationSchedulerLease(
+      this.ownerId,
+      now,
+      SCHEDULER_LEASE_MS
+    )
+    if (held && !this.ownsLease) {
+      const interrupted = this.deps.store.failInterruptedAutomationRuns(now, [
+        ...this.inFlight.keys()
+      ])
+      if (interrupted > 0) {
+        this.deps.log?.info('Failed interrupted automation runs', { count: interrupted })
+        this.deps.onChanged()
+      }
+    }
+    this.ownsLease = held
+    return held
   }
 
   /** Wait for runs in flight (tests, graceful shutdown). */
@@ -166,7 +211,7 @@ export class AutomationService {
 
   /** Create run rows for every automation whose slot has arrived. */
   tick(now: number = this.now()): void {
-    if (this.ticking || this.deps.isEnabled?.() === false) return
+    if (this.ticking || this.deps.isEnabled?.() === false || !this.holdLease(now)) return
     this.ticking = true
     try {
       let changed = false
@@ -278,7 +323,7 @@ export class AutomationService {
 
   /** Start pending runs, within the concurrency limit and one at a time per automation. */
   async dispatchPending(): Promise<void> {
-    if (this.deps.isEnabled?.() === false) return
+    if (this.deps.isEnabled?.() === false || !this.holdLease(this.now())) return
     const capacity = this.maxConcurrent - this.inFlight.size
     if (capacity <= 0) return
     const busyAutomations = new Set([...this.inFlight.values()].map((entry) => entry.automationId))
@@ -377,27 +422,47 @@ export class AutomationService {
       }
     })
 
+    // The deadline settles the run on its own: a provider that stops answering may never send the
+    // event that would end `execute`, and the run must not hold its slot forever.
     let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      void this.deps.launcher.abort(prepared).catch(() => undefined)
-    }, this.timeoutMs)
-    timer.unref?.()
+    const deadline = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const expired = new Promise<{ success: boolean; error?: string }>((resolve) => {
+      timer = setTimeout(() => {
+        timedOut = true
+        deadline.abort()
+        void this.deps.launcher.abort(prepared).catch(() => undefined)
+        resolve({ success: false })
+      }, this.timeoutMs)
+      timer.unref?.()
+    })
 
     let outcome: { success: boolean; error?: string }
     try {
-      outcome = await this.deps.launcher.execute(prepared, automation)
+      outcome = await Promise.race([
+        this.deps.launcher.execute(prepared, automation, deadline.signal),
+        expired
+      ])
     } catch (error) {
       outcome = { success: false, error: errorMessage(error) }
     } finally {
-      clearTimeout(timer)
+      if (timer) clearTimeout(timer)
       unsubscribe()
     }
 
     let output: string | null = null
     try {
-      output =
-        (await this.deps.launcher.readOutput(prepared))?.slice(0, OUTPUT_SNAPSHOT_MAX) ?? null
+      // After a timeout the provider may be unresponsive: do not wait long for the snapshot.
+      const read = this.deps.launcher.readOutput(prepared)
+      const text = timedOut
+        ? await Promise.race([
+            read,
+            new Promise<null>((resolve) => {
+              setTimeout(() => resolve(null), OUTPUT_READ_AFTER_TIMEOUT_MS).unref?.()
+            })
+          ])
+        : await read
+      output = text?.slice(0, OUTPUT_SNAPSHOT_MAX) ?? null
     } catch {
       // The snapshot is a convenience; the run result stands without it.
     }

@@ -308,9 +308,16 @@ export const AUTOMATIONS_TABLES_SQL = `
   );
   CREATE INDEX IF NOT EXISTS idx_automation_runs_automation ON automation_runs(automation_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_automation_runs_status ON automation_runs(status);
+  -- One Hive process runs the scheduler at a time; the others wait for its lease to lapse.
+  CREATE TABLE IF NOT EXISTS automation_scheduler_lease (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    owner      TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
 `
 
 export const AUTOMATIONS_TABLES_DROP_SQL = `
+  DROP TABLE IF EXISTS automation_scheduler_lease;
   DROP INDEX IF EXISTS idx_automation_runs_status;
   DROP INDEX IF EXISTS idx_automation_runs_automation;
   DROP TABLE IF EXISTS automation_runs;

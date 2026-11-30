@@ -131,9 +131,22 @@ class FakeStore implements AutomationStore {
     Object.assign(run, patch)
     return run
   }
-  failInterruptedAutomationRuns(now: number): number {
+  lease: { owner: string; expiresAt: number } | null = null
+
+  claimAutomationSchedulerLease(owner: string, now: number, ttlMs: number): boolean {
+    if (this.lease && this.lease.owner !== owner && this.lease.expiresAt > now) return false
+    this.lease = { owner, expiresAt: now + ttlMs }
+    return true
+  }
+
+  releaseAutomationSchedulerLease(owner: string): void {
+    if (this.lease?.owner === owner) this.lease = null
+  }
+
+  failInterruptedAutomationRuns(now: number, keepIds: string[] = []): number {
     let count = 0
     for (const run of this.runs) {
+      if (keepIds.includes(run.id)) continue
       if (['dispatching', 'running', 'needs_input'].includes(run.status)) {
         run.status = 'failed'
         run.error_code = 'interrupted'
@@ -308,6 +321,8 @@ describe('AutomationService.tick', () => {
   it('records an overlap instead of piling a second run on a running one', () => {
     const h = harness()
     h.store.automations.set('a1', makeAutomation())
+    // This instance already holds the lease, so the running run is its own, not an orphan.
+    h.service.tick(T0 - 2 * MIN)
     h.store.createAutomationRun({
       automation_id: 'a1',
       automation_name: 'Daily audit',
@@ -492,6 +507,34 @@ describe('AutomationService run lifecycle', () => {
       vi.useRealTimers()
     }
   })
+
+  it('ends a timed-out run even when the agent never answers again', async () => {
+    vi.useFakeTimers()
+    try {
+      const slow = harness({ timeoutMs: 1000 })
+      slow.store.automations.set('a1', makeAutomation())
+      slow.store.createAutomationRun({
+        automation_id: 'a1',
+        automation_name: 'Daily audit',
+        trigger: 'manual',
+        scheduled_for: T0,
+        status: 'pending'
+      })
+      let signal: AbortSignal | undefined
+      slow.launcher.execute.mockImplementationOnce((_p, _a, s?: AbortSignal) => {
+        signal = s
+        return new Promise(() => undefined)
+      })
+      slow.launcher.readOutput.mockReturnValueOnce(new Promise(() => undefined))
+      await slow.service.dispatchPending()
+      await vi.advanceTimersByTimeAsync(1000 + 6000)
+      await slow.service.idle()
+      expect(signal?.aborted).toBe(true)
+      expect(slow.store.runs[0]).toMatchObject({ status: 'failed', error_code: 'timeout' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('AutomationService concurrency', () => {
@@ -562,6 +605,69 @@ describe('AutomationService.start', () => {
       true
     )
     h.service.stop()
+  })
+
+  it('lets only one instance sharing the database schedule and dispatch', async () => {
+    const first = harness()
+    const second = harness()
+    // Share one database between the two services.
+    ;(second as { store: FakeStore }).store = first.store
+    const other = new AutomationService({
+      store: first.store,
+      launcher: second.launcher,
+      now: () => T0,
+      subscribeEvents: () => () => undefined,
+      onChanged: vi.fn(),
+      notifyFailure: vi.fn()
+    })
+    first.store.automations.set('a1', makeAutomation())
+    const live = first.store.createAutomationRun({
+      automation_id: 'a1',
+      automation_name: 'Daily audit',
+      trigger: 'manual',
+      scheduled_for: T0,
+      status: 'pending'
+    })
+    let finish!: (value: { success: boolean }) => void
+    first.launcher.execute.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    await first.service.dispatchPending()
+    expect(first.store.runs.find((r) => r.id === live.id)?.status).not.toBe('pending')
+
+    // A second instance starting up neither fails the live run nor dispatches anything.
+    first.store.createAutomationRun({
+      automation_id: 'a1',
+      automation_name: 'Daily audit',
+      trigger: 'manual',
+      scheduled_for: T0 + MIN,
+      status: 'pending'
+    })
+    other.tick()
+    await other.dispatchPending()
+    expect(first.store.runs.find((r) => r.id === live.id)?.status).not.toBe('failed')
+    expect(second.launcher.prepare).not.toHaveBeenCalled()
+
+    finish({ success: true })
+    await first.service.idle()
+    expect(first.store.runs.find((r) => r.id === live.id)?.status).toBe('completed')
+  })
+
+  it('takes over from an instance whose lease lapsed and fails the runs it left', () => {
+    const h = harness()
+    h.store.automations.set('a1', makeAutomation())
+    const orphan = h.store.createAutomationRun({
+      automation_id: 'a1',
+      automation_name: 'Daily audit',
+      trigger: 'manual',
+      scheduled_for: T0,
+      status: 'running'
+    })
+    h.store.lease = { owner: 'gone', expiresAt: T0 - 1 }
+    h.service.tick()
+    expect(h.store.lease?.owner).not.toBe('gone')
+    expect(h.store.runs.find((r) => r.id === orphan.id)).toMatchObject({
+      status: 'failed',
+      error_code: 'interrupted'
+    })
   })
 
   it('does not start twice', () => {

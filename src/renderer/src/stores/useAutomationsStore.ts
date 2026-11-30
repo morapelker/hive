@@ -105,11 +105,18 @@ export const useAutomationsStore = create<AutomationsState>()((set, get) => {
 
     refresh: async () => {
       try {
+        const selectedAtStart = get().selectedId
         const automations = await automationsApi.list()
         // Keep the selection valid: a deleted automation clears the detail pane.
         let selectedId = get().selectedId
         if (selectedId && !automations.some((a) => a.id === selectedId)) selectedId = null
         const runs = await reloadRuns(selectedId)
+        // The user picked another automation while this loaded: keep their choice and let the
+        // load `select` started fill its history, instead of writing this stale one back.
+        if (get().selectedId !== selectedAtStart) {
+          set({ automations, loaded: true, loadError: null })
+          return
+        }
         set({ automations, loaded: true, loadError: null, selectedId, runs })
         syncRunWorktrees(automations, runs)
       } catch (error) {
