@@ -32,7 +32,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { resolveQuickLaunchModel } from '@/components/kanban/WorktreePickerModal'
 import { ModelSelector } from '@/components/sessions/ModelSelector'
 import { isAgentSdkAvailable } from '@/lib/agent-sdk-availability'
-import { defaultSourceBranch } from '@/lib/source-branches'
 import { useAutomationsStore } from '@/stores/useAutomationsStore'
 import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -149,12 +148,6 @@ export function AutomationDialog({
   const worktrees = useMemo(
     () => (worktreesByProject.get(form.project_id) ?? []).filter((w) => w.status !== 'archived'),
     [worktreesByProject, form.project_id]
-  )
-  const defaultBranch = useMemo(
-    () => (form.project_id ? defaultSourceBranch(form.project_id) : 'main'),
-    // `worktreesByProject` is what changes when the project's worktrees load.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [form.project_id, worktreesByProject]
   )
 
   // Next three runs, computed with the same engine the scheduler uses.
@@ -363,7 +356,8 @@ export function AutomationDialog({
                   className="self-end pb-1.5 text-xs text-muted-foreground"
                   data-testid="automation-base-note"
                 >
-                  {`Starts from the latest ${defaultBranch}, pulled from the remote.`}
+                  Starts from the repository's default branch (usually main), freshly pulled from
+                  the remote.
                 </p>
               )}
             </div>

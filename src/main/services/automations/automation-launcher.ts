@@ -16,7 +16,7 @@ import {
 import { createWorktreeFromBranchOp, deleteWorktreeOp } from '../worktree-ops'
 import type { AgentEventLike, AutomationLauncher, PreparedRun } from './automation-service'
 import { extractFinalAssistantText } from './final-text'
-import { freshBaseRef } from './fresh-base-ref'
+import { latestDefaultBase } from './fresh-base-ref'
 
 const log = createLogger({ component: 'AutomationLauncher' })
 
@@ -106,6 +106,10 @@ export function makeAutomationLauncher({
   subscribeEvents,
   resultSettleMs = RESULT_SETTLE_MS
 }: AutomationLauncherDeps): AutomationLauncher {
+  /** The branch checked out in the project folder: the last resort for a repo with no main. */
+  const checkedOutBranch = (projectId: string): string =>
+    db.getWorktreesByProject(projectId).find((w) => w.is_default)?.branch_name ?? 'main'
+
   /**
    * A Claude Code session is connected under a `pending::…` id that becomes the real session id
    * once the first prompt runs (the implementer then stores it on the session row). Anything
@@ -151,15 +155,14 @@ export function makeAutomationLauncher({
             : 'A project in this connection no longer exists.'
         )
       }
-      const defaultBranch =
-        db.getWorktreesByProject(project.id).find((w) => w.is_default)?.branch_name ?? 'main'
+      // The repository's default branch, latest from the remote (see latestDefaultBase).
+      const base = await latestDefaultBase(project.path, checkedOutBranch(project.id))
       const result = await createWorktreeFromBranchOp(db, {
         projectId: project.id,
         projectPath: project.path,
         projectName: project.name,
-        branchName: defaultBranch,
-        // The latest default branch from the remote, never this checkout's unfinished work.
-        baseRef: await freshBaseRef(project.path, defaultBranch),
+        branchName: base.branch,
+        baseRef: base.ref,
         nameHint
       })
       if (!result.success || !result.worktree) {
@@ -251,15 +254,14 @@ export function makeAutomationLauncher({
           throw new Error('The worktree this automation runs in no longer exists.')
         }
       } else {
-        const defaultBranch =
-          db.getWorktreesByProject(project.id).find((w) => w.is_default)?.branch_name ?? 'main'
+        // Every run starts from the latest default branch on the remote (see latestDefaultBase).
+        const base = await latestDefaultBase(project.path, checkedOutBranch(project.id))
         const created = await createWorktreeFromBranchOp(db, {
           projectId: project.id,
           projectPath: project.path,
           projectName: project.name,
-          // Every run starts from the latest default branch on the remote (see freshBaseRef).
-          branchName: defaultBranch,
-          baseRef: await freshBaseRef(project.path, defaultBranch),
+          branchName: base.branch,
+          baseRef: base.ref,
           nameHint: automationWorktreeName(automation.name, run.scheduled_for)
         })
         if (!created.success || !created.worktree) {

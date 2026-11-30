@@ -32,9 +32,6 @@ vi.mock('@/components/sessions/ModelSelector', () => ({
     </button>
   )
 }))
-vi.mock('@/lib/source-branches', () => ({
-  defaultSourceBranch: () => 'main'
-}))
 
 import { AutomationDialog } from './AutomationDialog'
 import { useAutomationsStore } from '@/stores/useAutomationsStore'
@@ -164,7 +161,9 @@ describe('Runs on', () => {
     fill()
     fireEvent.change(screen.getByTestId('automation-project'), { target: { value: 'c:c1' } })
     fireEvent.change(screen.getByTestId('automation-project'), { target: { value: 'p:p2' } })
-    expect(screen.getByTestId('automation-base-note')).toHaveTextContent('Starts from the latest')
+    expect(screen.getByTestId('automation-base-note')).toHaveTextContent(
+      "Starts from the repository's default branch"
+    )
     await submit()
     expect(saved()).toMatchObject({ project_id: 'p2', connection_id: null })
   })

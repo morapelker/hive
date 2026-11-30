@@ -16,7 +16,10 @@ const worktreeOps = vi.hoisted(() => ({
 vi.mock('../worktree-ops', () => worktreeOps)
 
 const baseRef = vi.hoisted(() => ({
-  freshBaseRef: vi.fn(async (_path: string, branch: string) => `origin/${branch}`)
+  latestDefaultBase: vi.fn(async (_path: string, _fallback: string) => ({
+    branch: 'main',
+    ref: 'origin/main'
+  }))
 }))
 vi.mock('./fresh-base-ref', () => baseRef)
 
@@ -129,7 +132,7 @@ describe('makeAutomationLauncher', () => {
       expect.objectContaining({
         projectId: 'p1',
         projectPath: '/repo',
-        branchName: 'trunk',
+        branchName: 'main',
         nameHint: 'auto-daily-audit-20261119T0900'
       })
     )
@@ -162,9 +165,10 @@ describe('makeAutomationLauncher', () => {
     await launcherWith(db).launcher.prepare(automation({ base_branch: 'release' }), run)
     expect(worktreeOps.createWorktreeFromBranchOp).toHaveBeenCalledWith(
       db,
-      expect.objectContaining({ branchName: 'trunk', baseRef: 'origin/trunk' })
+      expect.objectContaining({ branchName: 'main', baseRef: 'origin/main' })
     )
-    expect(baseRef.freshBaseRef).toHaveBeenCalledWith('/repo', 'trunk')
+    // The checked-out branch is only the last-resort fallback.
+    expect(baseRef.latestDefaultBase).toHaveBeenCalledWith('/repo', 'trunk')
   })
 
   it('discards a late setup: stops the agent, drops the session and its new worktree', async () => {
@@ -686,10 +690,7 @@ describe('makeAutomationLauncher on a connection', () => {
         const p = call[1] as { projectId: string; branchName: string; nameHint: string }
         return `${p.projectId}:${p.branchName}:${p.nameHint}`
       })
-    ).toEqual([
-      'pa:trunk:auto-daily-audit-20261119T0900',
-      'pb:trunk:auto-daily-audit-20261119T0900'
-    ])
+    ).toEqual(['pa:main:auto-daily-audit-20261119T0900', 'pb:main:auto-daily-audit-20261119T0900'])
     expect(connectionOps.createConnectionOp).toHaveBeenCalledWith(db, ['wt-pa', 'wt-pb'], 'saved')
     expect(connectionOps.renameConnectionOp).toHaveBeenCalledWith(
       db,
