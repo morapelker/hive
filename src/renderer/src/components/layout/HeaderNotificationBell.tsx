@@ -50,12 +50,19 @@ function NotificationRow({
       <ContextMenuTrigger asChild>
         <div
           className={cn(
-            'group flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-accent/60',
-            unread && 'bg-accent/30'
+            'group relative flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-accent/60',
+            unread ? 'bg-primary/10' : 'opacity-60 hover:opacity-100'
           )}
           data-testid={`notification-row-${notification.id}`}
           data-unread={unread ? 'true' : 'false'}
         >
+          {unread && (
+            <span
+              className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary"
+              aria-hidden
+              data-testid={`notification-unread-marker-${notification.id}`}
+            />
+          )}
           <button
             type="button"
             className="flex min-w-0 flex-1 items-start gap-2 text-left"
@@ -65,14 +72,24 @@ function NotificationRow({
               <AgentStateDot state={kindToDot(notification.kind)} size="md" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className={cn('block truncate text-[13px]', unread && 'font-medium')}>
+              <span
+                className={cn(
+                  'block truncate text-[13px]',
+                  unread ? 'font-semibold text-foreground' : 'text-muted-foreground'
+                )}
+              >
                 {notification.title}
               </span>
               <span className="block truncate text-[12px] text-muted-foreground">
                 {notification.body}
               </span>
             </span>
-            <span className="shrink-0 pt-0.5 text-[11px] text-muted-foreground">
+            <span
+              className={cn(
+                'shrink-0 pt-0.5 text-[11px]',
+                unread ? 'font-medium text-primary' : 'text-muted-foreground'
+              )}
+            >
               {formatRelativeTime(Date.parse(notification.created_at))}
             </span>
           </button>
