@@ -267,12 +267,9 @@ export function Header(): React.JSX.Element {
           <span
             className="text-[12px] font-medium text-foreground truncate"
             data-testid="header-connection-info"
+            title={selectedConnection.members.map((m) => m.project_name).join(' + ')}
           >
-            {selectedConnection.name}
-            <span className="text-muted-foreground font-normal">
-              {' '}
-              ({selectedConnection.members.map((m) => m.project_name).join(' + ')})
-            </span>
+            {selectedConnection.custom_name || selectedConnection.name}
           </span>
         ) : selectedProject ? (
           <span
