@@ -29,6 +29,7 @@ import { useKanbanStore } from '@/stores/useKanbanStore'
 import { useAppViewStore } from '@/stores/useAppViewStore'
 import { useCloseAppViewOnNavigation } from '@/hooks/useCloseAppViewOnNavigation'
 import { AgentsDashboard } from '@/components/agents/AgentsDashboard'
+import { AutomationsView } from '@/components/automations/AutomationsView'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { usePinnedStore } from '@/stores/usePinnedStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -376,6 +377,7 @@ export function MainPane({ children }: MainPaneProps): React.JSX.Element {
     // Top-nav app views own the pane until something else is selected (see
     // useCloseAppViewOnNavigation).
     if (activeAppView === 'agents') return <AgentsDashboard />
+    if (activeAppView === 'automations') return <AutomationsView />
 
     // Data project (database client): before every board branch, so it shows even while the
     // Pinned Board is on (useDataProjectStore.select puts the board "behind" it).

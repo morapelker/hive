@@ -91,6 +91,11 @@ import {
   type AgentStatusRpcService
 } from './domains/agent-status'
 import {
+  makeAutomationsRpcHandlers,
+  makeLiveAutomationsRpcService,
+  type AutomationsRpcService
+} from './domains/automations'
+import {
   makeLiveNotificationsRpcService,
   makeNotificationsRpcHandlers,
   type NotificationsRpcService
@@ -229,6 +234,7 @@ export interface RpcContext {
   readonly fileOps?: FileOpsRpcService
   readonly agentStatus?: AgentStatusRpcService
   readonly notifications?: NotificationsRpcService
+  readonly automations?: AutomationsRpcService
   readonly fileTreeOps?: FileTreeOpsRpcService
   readonly gitOps?: GitOpsRpcService
   readonly githubOps?: GithubOpsRpcService
@@ -323,6 +329,9 @@ const makeDefaultRpcHandlers = (context: RpcContext): ReadonlyMap<string, RpcHan
     ...makeAgentStatusRpcHandlers(context.agentStatus ?? makeLiveAgentStatusRpcService()),
     ...makeNotificationsRpcHandlers(
       context.notifications ?? makeLiveNotificationsRpcService(context.eventBus)
+    ),
+    ...makeAutomationsRpcHandlers(
+      context.automations ?? makeLiveAutomationsRpcService(context.eventBus)
     ),
     ...makeFileTreeOpsRpcHandlers(context.fileTreeOps ?? makeLiveFileTreeOpsRpcService()),
     ...makeGitOpsRpcHandlers(

@@ -4,7 +4,7 @@ import { create } from 'zustand'
  * Top-level app views reachable from the sidebar nav (next to the Pinned Board).
  * `null` means the normal workspace pane (sessions / boards / files) owns the main pane.
  */
-export type AppView = 'agents'
+export type AppView = 'agents' | 'automations'
 
 interface AppViewState {
   activeAppView: AppView | null

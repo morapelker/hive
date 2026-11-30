@@ -41,7 +41,8 @@ const extras = (on: boolean): void => {
   useSettingsStore.setState({
     showAgentsBoard: on,
     showActivityFilter: on,
-    showRevealWorkspace: on
+    showRevealWorkspace: on,
+    showAutomations: on
   })
 }
 
@@ -57,6 +58,7 @@ describe('LeftSidebar optional extras', () => {
   it('shows none of them by default', () => {
     render(<LeftSidebar />)
     expect(screen.queryByTestId('sidebar-nav-agents')).toBeNull()
+    expect(screen.queryByTestId('sidebar-nav-automations')).toBeNull()
     expect(screen.queryByTestId('activity-filter-button')).toBeNull()
     expect(screen.queryByTestId('reveal-workspace-button')).toBeNull()
   })
@@ -65,6 +67,7 @@ describe('LeftSidebar optional extras', () => {
     extras(true)
     render(<LeftSidebar />)
     expect(screen.getByTestId('sidebar-nav-agents')).toBeTruthy()
+    expect(screen.getByTestId('sidebar-nav-automations')).toBeTruthy()
     expect(screen.getByTestId('activity-filter-button')).toBeTruthy()
     expect(screen.getByTestId('reveal-workspace-button')).toBeTruthy()
   })
@@ -79,5 +82,13 @@ describe('LeftSidebar optional extras', () => {
     act(() => extras(false))
     expect(useAppViewStore.getState().activeAppView).toBeNull()
     expect(useFilterStore.getState().activeActivityStates).toEqual([])
+  })
+
+  it('closes the Automations page when Automations is turned off', () => {
+    extras(true)
+    render(<LeftSidebar />)
+    act(() => useAppViewStore.getState().openAppView('automations'))
+    act(() => useSettingsStore.setState({ showAutomations: false }))
+    expect(useAppViewStore.getState().activeAppView).toBeNull()
   })
 })

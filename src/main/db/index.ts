@@ -2,6 +2,11 @@ export { DatabaseService, getDatabase, closeDatabase } from './database'
 export { CURRENT_SCHEMA_VERSION, MIGRATIONS } from './schema'
 export { normalizeOrgUuid } from './types'
 export type {
+  Automation,
+  AutomationRun,
+  AutomationRunCreate,
+  AutomationRunUpdate,
+  AutomationWrite,
   AppNotification,
   AppNotificationCreate,
   NotificationKind,

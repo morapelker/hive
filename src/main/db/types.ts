@@ -919,3 +919,12 @@ export type {
   AppNotificationCreate,
   NotificationKind
 } from '../../shared/notification-inbox'
+
+// Automations (scheduled agent runs; see AUTOMATIONS_TABLES_SQL). Shared with the renderer.
+export type {
+  Automation,
+  AutomationRun,
+  AutomationRunCreate,
+  AutomationRunUpdate,
+  AutomationWrite
+} from '../../shared/automations/types'

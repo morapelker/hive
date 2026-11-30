@@ -84,6 +84,7 @@ import {
   DOCUMENT_FLOW_TABLES_SQL,
   AGENT_STATUS_TABLES_SQL,
   NOTIFICATIONS_TABLES_SQL,
+  AUTOMATIONS_TABLES_SQL,
   MIGRATIONS,
   TICKET_LABELS_TABLES_SQL,
   VOICE_HISTORY_TABLES_SQL
@@ -154,7 +155,12 @@ import type {
   VoiceHistoryRow,
   VoiceHistoryRowCreate,
   AppNotification,
-  AppNotificationCreate
+  AppNotificationCreate,
+  Automation,
+  AutomationRun,
+  AutomationRunCreate,
+  AutomationRunUpdate,
+  AutomationWrite
 } from './types'
 import {
   clearPendingDevFolderMove,
@@ -925,6 +931,7 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     this.ensureTicketLabelTables()
     this.ensureAgentStatusTables()
     this.ensureNotificationTables()
+    this.ensureAutomationTables()
     this.ensureDataProjectTables()
   }
 
@@ -944,6 +951,14 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
   /** Idempotently ensure the saved agent-status table exists (repair for v65). */
   private ensureAgentStatusTables(): void {
     this.getDb().exec(AGENT_STATUS_TABLES_SQL)
+  }
+
+  /** Idempotently ensure the automation tables exist (repair for v67). */
+  private ensureAutomationTables(): void {
+    this.getDb().exec(AUTOMATIONS_TABLES_SQL)
+    // Automations on a connection project.
+    this.safeAddColumn('automations', 'connection_id', 'TEXT DEFAULT NULL')
+    this.safeAddColumn('automation_runs', 'connection_id', 'TEXT DEFAULT NULL')
   }
 
   /** Idempotently ensure the notification inbox table exists (repair for v66). */
@@ -5348,6 +5363,371 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       id
     )
     return this.getKanbanTicket(id)
+  }
+
+  // Automations (scheduled agent runs)
+
+  private mapAutomationRow(row: Record<string, unknown>): Automation {
+    return {
+      id: row.id as string,
+      name: row.name as string,
+      project_id: row.project_id as string,
+      prompt: row.prompt as string,
+      agent_sdk: row.agent_sdk as Automation['agent_sdk'],
+      model_provider_id: (row.model_provider_id as string) ?? null,
+      model_id: (row.model_id as string) ?? null,
+      model_variant: (row.model_variant as string) ?? null,
+      mode: row.mode as Automation['mode'],
+      workspace_mode: row.workspace_mode as Automation['workspace_mode'],
+      worktree_id: (row.worktree_id as string) ?? null,
+      connection_id: (row.connection_id as string) ?? null,
+      base_branch: (row.base_branch as string) ?? null,
+      schedule_preset: row.schedule_preset as Automation['schedule_preset'],
+      schedule_time: row.schedule_time as string,
+      schedule_day: row.schedule_day as number,
+      schedule_cron: row.schedule_cron as string,
+      timezone: row.timezone as string,
+      enabled: row.enabled === 1,
+      missed_grace_minutes: row.missed_grace_minutes as number,
+      next_run_at: (row.next_run_at as number) ?? null,
+      last_run_at: (row.last_run_at as number) ?? null,
+      created_at: row.created_at as string,
+      updated_at: row.updated_at as string
+    }
+  }
+
+  private mapAutomationRunRow(row: Record<string, unknown>): AutomationRun {
+    return {
+      id: row.id as string,
+      automation_id: row.automation_id as string,
+      run_number: row.run_number as number,
+      title: row.title as string,
+      trigger: row.trigger as AutomationRun['trigger'],
+      scheduled_for: row.scheduled_for as number,
+      status: row.status as AutomationRun['status'],
+      worktree_id: (row.worktree_id as string) ?? null,
+      connection_id: (row.connection_id as string) ?? null,
+      session_id: (row.session_id as string) ?? null,
+      output_snapshot: (row.output_snapshot as string) ?? null,
+      error: (row.error as string) ?? null,
+      error_code: (row.error_code as string) ?? null,
+      occurrence_count: row.occurrence_count as number,
+      created_at: row.created_at as number,
+      started_at: (row.started_at as number) ?? null,
+      finished_at: (row.finished_at as number) ?? null
+    }
+  }
+
+  listAutomations(): Automation[] {
+    const rows = this.getDb()
+      .prepare('SELECT * FROM automations ORDER BY created_at ASC')
+      .all() as Record<string, unknown>[]
+    return rows.map((row) => this.mapAutomationRow(row))
+  }
+
+  getAutomation(id: string): Automation | null {
+    const row = this.getDb().prepare('SELECT * FROM automations WHERE id = ?').get(id) as
+      Record<string, unknown> | undefined
+    return row ? this.mapAutomationRow(row) : null
+  }
+
+  /** Enabled automations whose next slot has arrived. */
+  listDueAutomations(now: number): Automation[] {
+    const rows = this.getDb()
+      .prepare(
+        'SELECT * FROM automations WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC'
+      )
+      .all(now) as Record<string, unknown>[]
+    return rows.map((row) => this.mapAutomationRow(row))
+  }
+
+  createAutomation(data: AutomationWrite): Automation {
+    const db = this.getDb()
+    const id = randomUUID()
+    const now = new Date().toISOString()
+    db.prepare(
+      `INSERT INTO automations (id, name, project_id, prompt, agent_sdk, model_provider_id, model_id,
+         model_variant, mode, workspace_mode, worktree_id, connection_id, base_branch, schedule_preset,
+         schedule_time, schedule_day, schedule_cron, timezone, enabled, missed_grace_minutes,
+         next_run_at, last_run_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+    ).run(
+      id,
+      data.name,
+      data.project_id,
+      data.prompt,
+      data.agent_sdk,
+      data.model_provider_id,
+      data.model_id,
+      data.model_variant,
+      data.mode,
+      data.workspace_mode,
+      data.worktree_id,
+      data.connection_id,
+      data.base_branch,
+      data.schedule_preset,
+      data.schedule_time,
+      data.schedule_day,
+      data.schedule_cron,
+      data.timezone,
+      data.enabled ? 1 : 0,
+      data.missed_grace_minutes,
+      data.next_run_at,
+      now,
+      now
+    )
+    return this.getAutomation(id) as Automation
+  }
+
+  updateAutomation(id: string, data: AutomationWrite): Automation | null {
+    const result = this.getDb()
+      .prepare(
+        `UPDATE automations SET name = ?, project_id = ?, prompt = ?, agent_sdk = ?, model_provider_id = ?,
+           model_id = ?, model_variant = ?, mode = ?, workspace_mode = ?, worktree_id = ?,
+           connection_id = ?, base_branch = ?,
+           schedule_preset = ?, schedule_time = ?, schedule_day = ?, schedule_cron = ?, timezone = ?,
+           enabled = ?, missed_grace_minutes = ?, next_run_at = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        data.name,
+        data.project_id,
+        data.prompt,
+        data.agent_sdk,
+        data.model_provider_id,
+        data.model_id,
+        data.model_variant,
+        data.mode,
+        data.workspace_mode,
+        data.worktree_id,
+        data.connection_id,
+        data.base_branch,
+        data.schedule_preset,
+        data.schedule_time,
+        data.schedule_day,
+        data.schedule_cron,
+        data.timezone,
+        data.enabled ? 1 : 0,
+        data.missed_grace_minutes,
+        data.next_run_at,
+        new Date().toISOString(),
+        id
+      )
+    return result.changes > 0 ? this.getAutomation(id) : null
+  }
+
+  /** Pause or resume without touching the rest of the definition. */
+  setAutomationEnabled(id: string, enabled: boolean, nextRunAt: number | null): Automation | null {
+    const result = this.getDb()
+      .prepare('UPDATE automations SET enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?')
+      .run(enabled ? 1 : 0, nextRunAt, new Date().toISOString(), id)
+    return result.changes > 0 ? this.getAutomation(id) : null
+  }
+
+  deleteAutomation(id: string): boolean {
+    return this.getDb().prepare('DELETE FROM automations WHERE id = ?').run(id).changes > 0
+  }
+
+  /**
+   * Move an automation's next slot forward, but only if it still holds `expected`. This is the
+   * compare-and-swap that makes a due slot fire once: of two app instances sharing the database,
+   * only the one whose update changes a row creates the run.
+   */
+  advanceAutomationNextRun(
+    id: string,
+    expected: number | null,
+    next: number | null,
+    lastRunAt: number | null
+  ): boolean {
+    return (
+      this.getDb()
+        .prepare(
+          'UPDATE automations SET next_run_at = ?, last_run_at = COALESCE(?, last_run_at), updated_at = ? WHERE id = ? AND next_run_at IS ?'
+        )
+        .run(next, lastRunAt, new Date().toISOString(), id, expected).changes > 0
+    )
+  }
+
+  createAutomationRun(data: AutomationRunCreate): AutomationRun {
+    const db = this.getDb()
+    const id = randomUUID()
+    const create = db.transaction(() => {
+      const row = db
+        .prepare(
+          'SELECT COALESCE(MAX(run_number), 0) + 1 AS next FROM automation_runs WHERE automation_id = ?'
+        )
+        .get(data.automation_id) as { next: number }
+      const now = Date.now()
+      db.prepare(
+        `INSERT INTO automation_runs (id, automation_id, run_number, title, trigger, scheduled_for, status,
+           error, error_code, occurrence_count, created_at, started_at, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, ?)`
+      ).run(
+        id,
+        data.automation_id,
+        row.next,
+        `${data.automation_name} · run ${row.next}`,
+        data.trigger,
+        data.scheduled_for,
+        data.status,
+        data.error ?? null,
+        data.error_code ?? null,
+        now,
+        data.status === 'pending' ? null : now
+      )
+    })
+    create()
+    return this.getAutomationRun(id) as AutomationRun
+  }
+
+  getAutomationRun(id: string): AutomationRun | null {
+    const row = this.getDb().prepare('SELECT * FROM automation_runs WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined
+    return row ? this.mapAutomationRunRow(row) : null
+  }
+
+  /** Newest first. */
+  listAutomationRuns(automationId: string, limit = 50): AutomationRun[] {
+    const rows = this.getDb()
+      .prepare(
+        'SELECT * FROM automation_runs WHERE automation_id = ? ORDER BY created_at DESC, run_number DESC LIMIT ?'
+      )
+      .all(automationId, Math.max(1, Math.min(limit, 200))) as Record<string, unknown>[]
+    return rows.map((row) => this.mapAutomationRunRow(row))
+  }
+
+  getLatestAutomationRun(automationId: string): AutomationRun | null {
+    const row = this.getDb()
+      .prepare(
+        'SELECT * FROM automation_runs WHERE automation_id = ? ORDER BY created_at DESC, run_number DESC LIMIT 1'
+      )
+      .get(automationId) as Record<string, unknown> | undefined
+    return row ? this.mapAutomationRunRow(row) : null
+  }
+
+  /** The latest run of every automation (one query), for the list view's "last run" column. */
+  listLatestAutomationRuns(): AutomationRun[] {
+    const rows = this.getDb()
+      .prepare(
+        `SELECT r.* FROM automation_runs r
+         WHERE r.id = (
+           SELECT id FROM automation_runs WHERE automation_id = r.automation_id
+           ORDER BY created_at DESC, run_number DESC LIMIT 1
+         )`
+      )
+      .all() as Record<string, unknown>[]
+    return rows.map((row) => this.mapAutomationRunRow(row))
+  }
+
+  listPendingAutomationRuns(limit = 10): AutomationRun[] {
+    const rows = this.getDb()
+      .prepare(
+        "SELECT * FROM automation_runs WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?"
+      )
+      .all(limit) as Record<string, unknown>[]
+    return rows.map((row) => this.mapAutomationRunRow(row))
+  }
+
+  hasActiveAutomationRun(automationId: string): boolean {
+    const row = this.getDb()
+      .prepare(
+        "SELECT 1 AS found FROM automation_runs WHERE automation_id = ? AND status IN ('pending','dispatching','running','needs_input') LIMIT 1"
+      )
+      .get(automationId)
+    return row !== undefined
+  }
+
+  /** pending -> dispatching, atomically: only one caller can claim a run. */
+  claimAutomationRun(id: string, now: number): boolean {
+    return (
+      this.getDb()
+        .prepare(
+          "UPDATE automation_runs SET status = 'dispatching', started_at = ? WHERE id = ? AND status = 'pending'"
+        )
+        .run(now, id).changes > 0
+    )
+  }
+
+  updateAutomationRun(id: string, patch: AutomationRunUpdate): AutomationRun | null {
+    const columns: string[] = []
+    const values: Array<string | number | null> = []
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue
+      columns.push(`${key} = ?`)
+      values.push(value)
+    }
+    if (columns.length === 0) return this.getAutomationRun(id)
+    const result = this.getDb()
+      .prepare(`UPDATE automation_runs SET ${columns.join(', ')} WHERE id = ?`)
+      .run(...values, id)
+    return result.changes > 0 ? this.getAutomationRun(id) : null
+  }
+
+  /** Another identical skipped slot folded into an existing row. */
+  incrementAutomationRunOccurrence(id: string, now: number): void {
+    this.getDb()
+      .prepare(
+        'UPDATE automation_runs SET occurrence_count = occurrence_count + 1, finished_at = ? WHERE id = ?'
+      )
+      .run(now, id)
+  }
+
+  /** On startup: runs that were mid-flight when the app closed can never finish. */
+  /** Fail runs left mid-flight by a process that no longer runs the scheduler. */
+  failInterruptedAutomationRuns(now: number, keepIds: string[] = []): number {
+    const keep = keepIds.length ? ` AND id NOT IN (${keepIds.map(() => '?').join(',')})` : ''
+    return this.getDb()
+      .prepare(
+        `UPDATE automation_runs SET status = 'failed', finished_at = ?, error_code = 'interrupted',
+           error = 'The app closed while this run was in progress.'
+         WHERE status IN ('dispatching','running','needs_input')${keep}`
+      )
+      .run(now, ...keepIds).changes
+  }
+
+  /**
+   * Take or renew the scheduler lease. Succeeds when nobody holds it, it has lapsed, or `owner`
+   * already holds it; one statement, so two processes cannot both win.
+   */
+  claimAutomationSchedulerLease(owner: string, now: number, ttlMs: number): boolean {
+    return (
+      this.getDb()
+        .prepare(
+          `INSERT INTO automation_scheduler_lease (id, owner, expires_at) VALUES (1, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at
+           WHERE automation_scheduler_lease.owner = excluded.owner
+              OR automation_scheduler_lease.expires_at <= ?`
+        )
+        .run(owner, now + ttlMs, now).changes > 0
+    )
+  }
+
+  releaseAutomationSchedulerLease(owner: string): void {
+    this.getDb().prepare('DELETE FROM automation_scheduler_lease WHERE owner = ?').run(owner)
+  }
+
+  /** Keep the newest `keep` finished runs per automation; never drop an active one. */
+  pruneAutomationRuns(automationId: string, keep: number): number {
+    return this.getDb()
+      .prepare(
+        `DELETE FROM automation_runs WHERE id IN (
+           SELECT id FROM automation_runs
+           WHERE automation_id = ? AND status NOT IN ('pending','dispatching','running','needs_input')
+           ORDER BY created_at DESC, run_number DESC LIMIT -1 OFFSET ?
+         )`
+      )
+      .run(automationId, keep).changes
+  }
+
+  deleteAutomationRun(id: string): boolean {
+    return (
+      this.getDb()
+        .prepare(
+          "DELETE FROM automation_runs WHERE id = ? AND status NOT IN ('pending','dispatching','running','needs_input')"
+        )
+        .run(id).changes > 0
+    )
   }
 
   // In-app notification inbox (global). Newest first; capped so history cannot grow forever.

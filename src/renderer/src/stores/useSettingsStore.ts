@@ -241,6 +241,8 @@ export interface AppSettings {
   showRevealWorkspace: boolean
   /** Bell in the header with an inbox of agent events; off unless turned on in Settings → General. */
   showNotificationsInbox: boolean
+  /** Automations page and scheduler; off unless turned on in Settings → General. */
+  showAutomations: boolean
   /** Play a sound when an agent finishes or needs you (independent of the inbox). */
   notificationSoundEnabled: boolean
   /** 0..1 */
@@ -397,6 +399,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   showActivityFilter: false,
   showRevealWorkspace: false,
   showNotificationsInbox: false,
+  showAutomations: false,
   notificationSoundEnabled: false,
   notificationSoundVolume: 0.6,
   notificationSoundDone: 'chime',
@@ -653,6 +656,7 @@ function extractSettings(state: SettingsState): AppSettings {
     showActivityFilter: state.showActivityFilter,
     showRevealWorkspace: state.showRevealWorkspace,
     showNotificationsInbox: state.showNotificationsInbox,
+    showAutomations: state.showAutomations,
     notificationSoundEnabled: state.notificationSoundEnabled,
     notificationSoundVolume: state.notificationSoundVolume,
     notificationSoundDone: state.notificationSoundDone,
@@ -1088,6 +1092,7 @@ export const useSettingsStore = create<SettingsState>()(
         showActivityFilter: state.showActivityFilter,
         showRevealWorkspace: state.showRevealWorkspace,
         showNotificationsInbox: state.showNotificationsInbox,
+        showAutomations: state.showAutomations,
         notificationSoundEnabled: state.notificationSoundEnabled,
         notificationSoundVolume: state.notificationSoundVolume,
         notificationSoundDone: state.notificationSoundDone,
