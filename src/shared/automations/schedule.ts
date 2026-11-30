@@ -296,8 +296,6 @@ export function latestOccurrenceAtOrBefore(
 ): number {
   if (now <= from) return from
   const end = zonedParts(now, timezone)
-  const hours = [...spec.hours].sort((a, b) => b - a)
-  const minutes = [...spec.minutes].sort((a, b) => b - a)
   for (let offset = 0; offset < SEARCH_DAYS; offset++) {
     const date = new Date(Date.UTC(end.year, end.month - 1, end.day - offset))
     const year = date.getUTCFullYear()
@@ -306,13 +304,16 @@ export function latestOccurrenceAtOrBefore(
     // The whole day is before `from`: nothing later than `from` is left to find.
     if (zonedToUtc(year, month, day, 23, 59, timezone) < from) break
     if (!dayMatches(spec, month, day, date.getUTCDay())) continue
-    for (const hour of hours) {
-      for (const minute of minutes) {
+    // Compare real instants, not wall times: across a clock change a later wall time can be an
+    // earlier instant (a shifted slot in a skipped hour), so the latest one is not the first found.
+    let latest: number | null = null
+    for (const hour of spec.hours) {
+      for (const minute of spec.minutes) {
         const instant = zonedToUtc(year, month, day, hour, minute, timezone)
-        if (instant > now) continue
-        return instant > from ? instant : from
+        if (instant <= now && (latest === null || instant > latest)) latest = instant
       }
     }
+    if (latest !== null) return latest > from ? latest : from
   }
   return from
 }

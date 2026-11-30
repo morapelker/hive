@@ -16,6 +16,7 @@ import {
 import { createWorktreeFromBranchOp, deleteWorktreeOp } from '../worktree-ops'
 import type { AgentEventLike, AutomationLauncher, PreparedRun } from './automation-service'
 import { extractFinalAssistantText } from './final-text'
+import { freshBaseRef } from './fresh-base-ref'
 
 const log = createLogger({ component: 'AutomationLauncher' })
 
@@ -157,9 +158,9 @@ export function makeAutomationLauncher({
         projectPath: project.path,
         projectName: project.name,
         branchName: defaultBranch,
-        // Cut from the committed branch: without a baseRef a checked-out branch is duplicated,
-        // copying that checkout's uncommitted and untracked files into the run.
-        baseRef: defaultBranch,
+        // Cut from the committed (and freshly fetched) branch: without a baseRef a checked-out
+        // branch is duplicated, copying that checkout's uncommitted and untracked files.
+        baseRef: await freshBaseRef(db, project.path, defaultBranch),
         nameHint
       })
       if (!result.success || !result.worktree) {
@@ -258,7 +259,7 @@ export function makeAutomationLauncher({
           projectName: project.name,
           branchName: automation.base_branch || defaultBranch,
           // See prepareOnConnection: never copy a checkout's unfinished work.
-          baseRef: automation.base_branch || defaultBranch,
+          baseRef: await freshBaseRef(db, project.path, automation.base_branch || defaultBranch),
           nameHint: automationWorktreeName(automation.name, run.scheduled_for)
         })
         if (!created.success || !created.worktree) {

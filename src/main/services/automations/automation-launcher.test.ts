@@ -15,6 +15,11 @@ const worktreeOps = vi.hoisted(() => ({
 }))
 vi.mock('../worktree-ops', () => worktreeOps)
 
+const baseRef = vi.hoisted(() => ({
+  freshBaseRef: vi.fn(async (_db: unknown, _path: string, branch: string) => `origin/${branch}`)
+}))
+vi.mock('./fresh-base-ref', () => baseRef)
+
 const connectionOps = vi.hoisted(() => ({
   createConnectionOp: vi.fn(),
   renameConnectionOp: vi.fn()
@@ -155,8 +160,9 @@ describe('makeAutomationLauncher', () => {
     await launcherWith(db).launcher.prepare(automation({ base_branch: 'release' }), run)
     expect(worktreeOps.createWorktreeFromBranchOp).toHaveBeenCalledWith(
       db,
-      expect.objectContaining({ branchName: 'release' })
+      expect.objectContaining({ branchName: 'release', baseRef: 'origin/release' })
     )
+    expect(baseRef.freshBaseRef).toHaveBeenCalledWith(db, '/repo', 'release')
   })
 
   it('uses an existing worktree without creating one', async () => {

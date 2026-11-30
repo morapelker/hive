@@ -225,6 +225,23 @@ describe('latestOccurrenceAtOrBefore', () => {
   })
 })
 
+describe('latestOccurrenceAtOrBefore across a clock change', () => {
+  it('returns the latest real instant when a shifted slot lands after a later wall time', () => {
+    // Lord Howe jumps 02:00 -> 02:30 on 2026-10-04: 02:20 does not exist and is shifted
+    // forward, landing after the real 02:40.
+    const s = spec('20,40 2 * * *')
+    const now = at('2026-10-03T15:55:00Z')
+    const a = latestOccurrenceAtOrBefore(s, at('2026-10-02T15:00:00Z'), now, 'Australia/Lord_Howe')
+    const slots = [20, 40]
+      .map((m) => zonedToUtc(2026, 10, 4, 2, m, 'Australia/Lord_Howe'))
+      .filter((t) => t <= now)
+    // The case only matters when the shifted 02:20 really lands after 02:40.
+    expect(slots).toHaveLength(2)
+    expect(slots[0]).toBeGreaterThan(slots[1])
+    expect(a).toBe(slots[0])
+  })
+})
+
 describe('previewOccurrences', () => {
   it('lists the next runs in order', () => {
     const runs = previewOccurrences(spec('0 9 * * 1-5'), at('2026-11-20T10:00:00Z'), 'UTC', 3)

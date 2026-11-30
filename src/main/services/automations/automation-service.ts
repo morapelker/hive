@@ -389,25 +389,52 @@ export class AutomationService {
       return
     }
 
-    let prepared: PreparedRun
+    // The deadline covers the whole run, setup included, and settles it on its own: a hung git
+    // command or a provider that stops answering must not hold the run's slot forever.
+    let timedOut = false
+    let prepared: PreparedRun | null = null
+    const deadline = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const expired = new Promise<{ success: boolean; error?: string }>((resolve) => {
+      timer = setTimeout(() => {
+        timedOut = true
+        deadline.abort()
+        if (prepared) void this.deps.launcher.abort(prepared).catch(() => undefined)
+        resolve({ success: false })
+      }, this.timeoutMs)
+      timer.unref?.()
+    })
+    const clearDeadline = (): void => {
+      if (timer) clearTimeout(timer)
+    }
+
     try {
-      prepared = await this.deps.launcher.prepare(automation, run)
+      prepared = await Promise.race([
+        this.deps.launcher.prepare(automation, run),
+        expired.then(() => null)
+      ])
     } catch (error) {
+      clearDeadline()
       this.fail(run, automation, errorMessage(error), 'dispatch_failed')
       return
     }
+    if (!prepared) {
+      this.fail(run, automation, 'The run could not be set up within its time limit.', 'timeout')
+      return
+    }
+    const ready: PreparedRun = prepared
     store.updateAutomationRun(run.id, {
       status: 'running',
-      worktree_id: prepared.worktreeId,
-      connection_id: prepared.connectionId,
-      session_id: prepared.hiveSessionId
+      worktree_id: ready.worktreeId,
+      connection_id: ready.connectionId,
+      session_id: ready.hiveSessionId
     })
     this.deps.onChanged()
 
     // Unattended runs cannot answer questions or permissions: show the run as waiting for you.
     let blocked = false
     const unsubscribe = this.deps.subscribeEvents((event) => {
-      if (event.sessionId !== prepared.hiveSessionId) return
+      if (event.sessionId !== ready.hiveSessionId) return
       if (BLOCKED_EVENTS.has(event.type) && !blocked) {
         blocked = true
         store.updateAutomationRun(run.id, { status: 'needs_input' })
@@ -422,38 +449,23 @@ export class AutomationService {
       }
     })
 
-    // The deadline settles the run on its own: a provider that stops answering may never send the
-    // event that would end `execute`, and the run must not hold its slot forever.
-    let timedOut = false
-    const deadline = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const expired = new Promise<{ success: boolean; error?: string }>((resolve) => {
-      timer = setTimeout(() => {
-        timedOut = true
-        deadline.abort()
-        void this.deps.launcher.abort(prepared).catch(() => undefined)
-        resolve({ success: false })
-      }, this.timeoutMs)
-      timer.unref?.()
-    })
-
     let outcome: { success: boolean; error?: string }
     try {
       outcome = await Promise.race([
-        this.deps.launcher.execute(prepared, automation, deadline.signal),
+        this.deps.launcher.execute(ready, automation, deadline.signal),
         expired
       ])
     } catch (error) {
       outcome = { success: false, error: errorMessage(error) }
     } finally {
-      if (timer) clearTimeout(timer)
+      clearDeadline()
       unsubscribe()
     }
 
     let output: string | null = null
     try {
       // After a timeout the provider may be unresponsive: do not wait long for the snapshot.
-      const read = this.deps.launcher.readOutput(prepared)
+      const read = this.deps.launcher.readOutput(ready)
       const text = timedOut
         ? await Promise.race([
             read,
@@ -468,9 +480,9 @@ export class AutomationService {
     }
 
     const links = {
-      worktree_id: prepared.worktreeId,
-      connection_id: prepared.connectionId,
-      session_id: prepared.hiveSessionId
+      worktree_id: ready.worktreeId,
+      connection_id: ready.connectionId,
+      session_id: ready.hiveSessionId
     }
     if (timedOut) {
       this.fail(run, automation, 'The run exceeded its time limit and was stopped.', 'timeout', {

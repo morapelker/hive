@@ -508,6 +508,29 @@ describe('AutomationService run lifecycle', () => {
     }
   })
 
+  it('fails a run whose setup hangs past the time limit', async () => {
+    vi.useFakeTimers()
+    try {
+      const slow = harness({ timeoutMs: 1000 })
+      slow.store.automations.set('a1', makeAutomation())
+      slow.store.createAutomationRun({
+        automation_id: 'a1',
+        automation_name: 'Daily audit',
+        trigger: 'manual',
+        scheduled_for: T0,
+        status: 'pending'
+      })
+      slow.launcher.prepare.mockReturnValueOnce(new Promise(() => undefined))
+      await slow.service.dispatchPending()
+      await vi.advanceTimersByTimeAsync(1500)
+      await slow.service.idle()
+      expect(slow.launcher.execute).not.toHaveBeenCalled()
+      expect(slow.store.runs[0]).toMatchObject({ status: 'failed', error_code: 'timeout' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('ends a timed-out run even when the agent never answers again', async () => {
     vi.useFakeTimers()
     try {
@@ -557,7 +580,9 @@ describe('AutomationService concurrency', () => {
     h.launcher.execute.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
     await h.service.dispatchPending()
     expect(h.launcher.prepare).toHaveBeenCalledTimes(1)
-    expect(h.store.runs.map((r) => r.status)).toEqual(['running', 'pending'])
+    await vi.waitFor(() =>
+      expect(h.store.runs.map((r) => r.status)).toEqual(['running', 'pending'])
+    )
     finish({ success: true })
     await h.service.idle()
     await h.service.dispatchPending()
@@ -572,10 +597,12 @@ describe('AutomationService concurrency', () => {
     h.launcher.execute.mockImplementation(() => new Promise((resolve) => releases.push(resolve)))
     await h.service.dispatchPending()
     expect(h.launcher.prepare).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
     releases.forEach((release) => release({ success: true }))
     await h.service.idle()
     await h.service.dispatchPending()
     expect(h.launcher.prepare).toHaveBeenCalledTimes(3)
+    await vi.waitFor(() => expect(releases).toHaveLength(3))
     releases.forEach((release) => release({ success: true }))
     await h.service.idle()
   })
