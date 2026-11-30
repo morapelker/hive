@@ -472,7 +472,7 @@ export function AutomationDialog({
 
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1 text-xs text-muted-foreground">
-                Catch up after being closed for up to
+                Run a missed time if Hive was closed for up to
                 <div className="flex items-center gap-2">
                   <Input
                     type="number"
@@ -484,6 +484,11 @@ export function AutomationDialog({
                   />
                   <span className="shrink-0">minutes</span>
                 </div>
+                <p className="text-[11px] leading-snug" data-testid="automation-grace-hint">
+                  {form.missed_grace_minutes > 0
+                    ? 'Later than that, it is logged as missed. Several missed times run once.'
+                    : 'Only runs on time: a time missed while Hive was closed is skipped.'}
+                </p>
               </label>
               <div className="space-y-1 text-xs text-muted-foreground">
                 Agent and model

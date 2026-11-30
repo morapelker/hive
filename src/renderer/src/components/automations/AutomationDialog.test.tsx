@@ -197,6 +197,15 @@ describe('Runs on', () => {
   })
 })
 
+describe('Missed times', () => {
+  it('explains what the catch-up limit does, and what 0 means', () => {
+    open()
+    expect(screen.getByTestId('automation-grace-hint')).toHaveTextContent('logged as missed')
+    fireEvent.change(screen.getByTestId('automation-grace'), { target: { value: '0' } })
+    expect(screen.getByTestId('automation-grace-hint')).toHaveTextContent('Only runs on time')
+  })
+})
+
 describe('Agent and model', () => {
   it('starts from the default model, mapped to the agent that can run unattended', () => {
     open()
