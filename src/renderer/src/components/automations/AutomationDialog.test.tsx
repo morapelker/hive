@@ -33,8 +33,7 @@ vi.mock('@/components/sessions/ModelSelector', () => ({
   )
 }))
 vi.mock('@/lib/source-branches', () => ({
-  defaultSourceBranch: () => 'main',
-  knownSourceBranches: () => ['main', 'release']
+  defaultSourceBranch: () => 'main'
 }))
 
 import { AutomationDialog } from './AutomationDialog'
@@ -140,9 +139,9 @@ describe('Runs on', () => {
         .getAllByRole('option')
         .map((o) => o.textContent)
     ).toEqual(['A new connection each run', 'This connection'])
-    expect(screen.queryByTestId('automation-base')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('automation-base-note')).not.toBeInTheDocument()
     expect(screen.getByTestId('automation-connection-note')).toHaveTextContent(
-      'A fresh worktree from the default branch of alpha, beta'
+      'A fresh worktree from the latest default branch of alpha, beta'
     )
 
     fireEvent.change(screen.getByTestId('automation-workspace'), { target: { value: 'existing' } })
@@ -165,7 +164,7 @@ describe('Runs on', () => {
     fill()
     fireEvent.change(screen.getByTestId('automation-project'), { target: { value: 'c:c1' } })
     fireEvent.change(screen.getByTestId('automation-project'), { target: { value: 'p:p2' } })
-    expect(screen.getByTestId('automation-base')).toBeInTheDocument()
+    expect(screen.getByTestId('automation-base-note')).toHaveTextContent('Starts from the latest')
     await submit()
     expect(saved()).toMatchObject({ project_id: 'p2', connection_id: null })
   })

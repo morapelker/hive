@@ -48,12 +48,14 @@ export interface PreparedRun {
   /** The agent's working directory: the worktree, or the connection folder. */
   worktreePath: string
   agentSessionId: string
+  /** The worktree or connection was created for this run (not one the user already had). */
+  createdForRun?: boolean
 }
 
-/** What actually starts an agent: worktree, session and prompt (see automation-launcher). */
 /** How long to wait for the output snapshot of a run that timed out. */
 const OUTPUT_READ_AFTER_TIMEOUT_MS = 5_000
 
+/** What actually starts an agent: worktree, session and prompt (see automation-launcher). */
 export interface AutomationLauncher {
   prepare(automation: Automation, run: AutomationRun): Promise<PreparedRun>
   /**
@@ -68,6 +70,11 @@ export interface AutomationLauncher {
   ): Promise<{ success: boolean; error?: string }>
   readOutput(prepared: PreparedRun): Promise<string | null>
   abort(prepared: PreparedRun): Promise<void>
+  /**
+   * Undo a setup that finished after its run had already failed: stop the agent, remove the
+   * session, and remove the worktree or connection when it was created for the run.
+   */
+  discard(prepared: PreparedRun): Promise<void>
 }
 
 export interface AgentEventLike {
@@ -409,10 +416,19 @@ export class AutomationService {
     }
 
     try {
-      prepared = await Promise.race([
-        this.deps.launcher.prepare(automation, run),
-        expired.then(() => null)
-      ])
+      const setup = this.deps.launcher.prepare(automation, run)
+      prepared = await Promise.race([setup, expired.then(() => null)])
+      if (!prepared) {
+        // Setup may still finish later: nothing links what it made to the failed run, so undo it.
+        setup
+          .then((late) => this.deps.launcher.discard(late))
+          .catch((error) =>
+            this.deps.log?.warn('Could not clean up a late automation setup', {
+              runId: run.id,
+              error: errorMessage(error)
+            })
+          )
+      }
     } catch (error) {
       clearDeadline()
       this.fail(run, automation, errorMessage(error), 'dispatch_failed')

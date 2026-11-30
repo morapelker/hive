@@ -5,7 +5,7 @@ import { slugifyTitle } from '../../../shared/automations/branch-name'
 import type { DatabaseService } from '../../db/database'
 import type { ConnectionWithMembers } from '../../db/types'
 import type { AgentSdkManager } from '../agent-sdk-manager'
-import { createConnectionOp, renameConnectionOp } from '../connection-ops'
+import { createConnectionOp, deleteConnectionOp, renameConnectionOp } from '../connection-ops'
 import { createLogger } from '../logger'
 import {
   abortOpenCodeSession,
@@ -158,9 +158,8 @@ export function makeAutomationLauncher({
         projectPath: project.path,
         projectName: project.name,
         branchName: defaultBranch,
-        // Cut from the committed (and freshly fetched) branch: without a baseRef a checked-out
-        // branch is duplicated, copying that checkout's uncommitted and untracked files.
-        baseRef: await freshBaseRef(db, project.path, defaultBranch),
+        // The latest default branch from the remote, never this checkout's unfinished work.
+        baseRef: await freshBaseRef(project.path, defaultBranch),
         nameHint
       })
       if (!result.success || !result.worktree) {
@@ -230,7 +229,8 @@ export function makeAutomationLauncher({
       worktreeId: null,
       connectionId: connection.id,
       worktreePath: connection.path,
-      agentSessionId: connected.sessionId
+      agentSessionId: connected.sessionId,
+      createdForRun: automation.workspace_mode === 'new_per_run'
     }
   }
 
@@ -257,9 +257,9 @@ export function makeAutomationLauncher({
           projectId: project.id,
           projectPath: project.path,
           projectName: project.name,
-          branchName: automation.base_branch || defaultBranch,
-          // See prepareOnConnection: never copy a checkout's unfinished work.
-          baseRef: await freshBaseRef(db, project.path, automation.base_branch || defaultBranch),
+          // Every run starts from the latest default branch on the remote (see freshBaseRef).
+          branchName: defaultBranch,
+          baseRef: await freshBaseRef(project.path, defaultBranch),
           nameHint: automationWorktreeName(automation.name, run.scheduled_for)
         })
         if (!created.success || !created.worktree) {
@@ -294,7 +294,8 @@ export function makeAutomationLauncher({
         worktreeId: worktree.id,
         connectionId: null,
         worktreePath: worktree.path,
-        agentSessionId: connection.sessionId
+        agentSessionId: connection.sessionId,
+        createdForRun: automation.workspace_mode !== 'existing'
       }
     },
 
@@ -412,6 +413,39 @@ export function makeAutomationLauncher({
         sdkManager,
         db
       )
+    },
+
+    async discard(prepared) {
+      await abortOpenCodeSession(
+        prepared.worktreePath,
+        currentAgentSessionId(prepared),
+        sdkManager,
+        db
+      ).catch(() => undefined)
+      db.deleteSession(prepared.hiveSessionId)
+      if (!prepared.createdForRun) return
+      const removeWorktree = async (worktreeId: string): Promise<void> => {
+        const worktree = db.getWorktree(worktreeId)
+        const project = worktree ? db.getProject(worktree.project_id) : null
+        if (!worktree || !project) return
+        await deleteWorktreeOp(db, {
+          worktreeId: worktree.id,
+          worktreePath: worktree.path,
+          branchName: worktree.branch_name,
+          projectPath: project.path,
+          archive: false
+        })
+      }
+      if (prepared.connectionId) {
+        const connection = db.getConnection(prepared.connectionId)
+        await deleteConnectionOp(db, prepared.connectionId)
+        for (const member of connection?.members ?? []) await removeWorktree(member.worktree_id)
+      } else if (prepared.worktreeId) {
+        await removeWorktree(prepared.worktreeId)
+      }
+      log.info('Removed the workspace of a setup that finished after its run failed', {
+        sessionId: prepared.hiveSessionId
+      })
     }
   }
 }

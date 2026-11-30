@@ -162,6 +162,15 @@ class FakeStore implements AutomationStore {
   }
 }
 
+const PREPARED_LATE: PreparedRun = {
+  hiveSessionId: 'session-late',
+  worktreeId: 'wt-late',
+  connectionId: null,
+  worktreePath: '/tmp/wt-late',
+  agentSessionId: 'agent-late',
+  createdForRun: true
+}
+
 interface Harness {
   store: FakeStore
   service: AutomationService
@@ -189,7 +198,8 @@ function harness(
     prepare: vi.fn(async () => prepared),
     execute: vi.fn(async () => ({ success: true })),
     readOutput: vi.fn(async () => 'All done.'),
-    abort: vi.fn(async () => undefined)
+    abort: vi.fn(async () => undefined),
+    discard: vi.fn(async () => undefined)
   }
   const onChanged = vi.fn()
   const notifyFailure = vi.fn()
@@ -526,6 +536,34 @@ describe('AutomationService run lifecycle', () => {
       await slow.service.idle()
       expect(slow.launcher.execute).not.toHaveBeenCalled()
       expect(slow.store.runs[0]).toMatchObject({ status: 'failed', error_code: 'timeout' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('undoes a setup that finishes after its run timed out', async () => {
+    vi.useFakeTimers()
+    try {
+      const slow = harness({ timeoutMs: 1000 })
+      slow.store.automations.set('a1', makeAutomation())
+      slow.store.createAutomationRun({
+        automation_id: 'a1',
+        automation_name: 'Daily audit',
+        trigger: 'manual',
+        scheduled_for: T0,
+        status: 'pending'
+      })
+      let finishSetup!: (value: PreparedRun) => void
+      slow.launcher.prepare.mockReturnValueOnce(new Promise((resolve) => (finishSetup = resolve)))
+      await slow.service.dispatchPending()
+      await vi.advanceTimersByTimeAsync(1500)
+      await slow.service.idle()
+      expect(slow.store.runs[0]).toMatchObject({ status: 'failed', error_code: 'timeout' })
+      const late = { ...PREPARED_LATE }
+      finishSetup(late)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(slow.launcher.discard).toHaveBeenCalledWith(late)
+      expect(slow.launcher.execute).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }

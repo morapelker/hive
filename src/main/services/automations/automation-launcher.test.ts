@@ -16,12 +16,13 @@ const worktreeOps = vi.hoisted(() => ({
 vi.mock('../worktree-ops', () => worktreeOps)
 
 const baseRef = vi.hoisted(() => ({
-  freshBaseRef: vi.fn(async (_db: unknown, _path: string, branch: string) => `origin/${branch}`)
+  freshBaseRef: vi.fn(async (_path: string, branch: string) => `origin/${branch}`)
 }))
 vi.mock('./fresh-base-ref', () => baseRef)
 
 const connectionOps = vi.hoisted(() => ({
   createConnectionOp: vi.fn(),
+  deleteConnectionOp: vi.fn(async () => ({ success: true })),
   renameConnectionOp: vi.fn()
 }))
 vi.mock('../connection-ops', () => connectionOps)
@@ -151,18 +152,60 @@ describe('makeAutomationLauncher', () => {
       worktreeId: 'wt-new',
       connectionId: null,
       worktreePath: '/repo/new-wt',
-      agentSessionId: 'pending::abc'
+      agentSessionId: 'pending::abc',
+      createdForRun: true
     })
   })
 
-  it('cuts the worktree from the configured base branch', async () => {
+  it('starts every run from the latest default branch, ignoring an old base branch', async () => {
     const db = makeDb()
     await launcherWith(db).launcher.prepare(automation({ base_branch: 'release' }), run)
     expect(worktreeOps.createWorktreeFromBranchOp).toHaveBeenCalledWith(
       db,
-      expect.objectContaining({ branchName: 'release', baseRef: 'origin/release' })
+      expect.objectContaining({ branchName: 'trunk', baseRef: 'origin/trunk' })
     )
-    expect(baseRef.freshBaseRef).toHaveBeenCalledWith(db, '/repo', 'release')
+    expect(baseRef.freshBaseRef).toHaveBeenCalledWith('/repo', 'trunk')
+  })
+
+  it('discards a late setup: stops the agent, drops the session and its new worktree', async () => {
+    const deleteSession = vi.fn()
+    const db = makeDb({
+      deleteSession,
+      getWorktree: vi.fn(() => ({
+        id: 'wt-new',
+        project_id: 'p1',
+        path: '/repo/new-wt',
+        branch_name: 'auto-x'
+      }))
+    })
+    worktreeOps.deleteWorktreeOp.mockResolvedValue({ success: true })
+    await launcherWith(db).launcher.discard({
+      hiveSessionId: 'session-1',
+      worktreeId: 'wt-new',
+      connectionId: null,
+      worktreePath: '/repo/new-wt',
+      agentSessionId: 'real-claude-id',
+      createdForRun: true
+    })
+    expect(commands.abortOpenCodeSession).toHaveBeenCalled()
+    expect(deleteSession).toHaveBeenCalledWith('session-1')
+    expect(worktreeOps.deleteWorktreeOp).toHaveBeenCalledWith(
+      db,
+      expect.objectContaining({ worktreeId: 'wt-new', projectPath: '/repo', archive: false })
+    )
+  })
+
+  it('keeps a worktree the user already had when discarding a late setup', async () => {
+    const db = makeDb({ deleteSession: vi.fn() })
+    await launcherWith(db).launcher.discard({
+      hiveSessionId: 'session-1',
+      worktreeId: 'wt-existing',
+      connectionId: null,
+      worktreePath: '/repo-wt',
+      agentSessionId: 'real-claude-id',
+      createdForRun: false
+    })
+    expect(worktreeOps.deleteWorktreeOp).not.toHaveBeenCalled()
   })
 
   it('uses an existing worktree without creating one', async () => {
@@ -603,7 +646,8 @@ describe('makeAutomationLauncher on a connection', () => {
       worktreeId: null,
       connectionId: 'c1',
       worktreePath: '/conn/c1',
-      agentSessionId: 'pending::abc'
+      agentSessionId: 'pending::abc',
+      createdForRun: false
     })
   })
 

@@ -32,7 +32,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { resolveQuickLaunchModel } from '@/components/kanban/WorktreePickerModal'
 import { ModelSelector } from '@/components/sessions/ModelSelector'
 import { isAgentSdkAvailable } from '@/lib/agent-sdk-availability'
-import { defaultSourceBranch, knownSourceBranches } from '@/lib/source-branches'
+import { defaultSourceBranch } from '@/lib/source-branches'
 import { useAutomationsStore } from '@/stores/useAutomationsStore'
 import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -77,7 +77,8 @@ function toInput(automation: AutomationWithLatestRun): AutomationInput {
     workspace_mode: automation.workspace_mode,
     worktree_id: automation.worktree_id,
     connection_id: automation.connection_id,
-    base_branch: automation.base_branch,
+    // Runs always start from the latest default branch; clear a branch older versions saved.
+    base_branch: null,
     schedule: {
       preset: automation.schedule_preset,
       time: automation.schedule_time,
@@ -149,8 +150,8 @@ export function AutomationDialog({
     () => (worktreesByProject.get(form.project_id) ?? []).filter((w) => w.status !== 'archived'),
     [worktreesByProject, form.project_id]
   )
-  const branches = useMemo(
-    () => (form.project_id ? knownSourceBranches(form.project_id) : []),
+  const defaultBranch = useMemo(
+    () => (form.project_id ? defaultSourceBranch(form.project_id) : 'main'),
     // `worktreesByProject` is what changes when the project's worktrees load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [form.project_id, worktreesByProject]
@@ -337,7 +338,7 @@ export function AutomationDialog({
                   data-testid="automation-connection-note"
                 >
                   {form.workspace_mode === 'new_per_run'
-                    ? `A fresh worktree from the default branch of ${connectionProjects || 'each project'}, connected for the run.`
+                    ? `A fresh worktree from the latest default branch of ${connectionProjects || 'each project'}, pulled from the remote and connected for the run.`
                     : `In the connection as it is${connectionProjects ? ` (${connectionProjects})` : ''}.`}
                 </p>
               ) : form.workspace_mode === 'existing' ? (
@@ -358,26 +359,12 @@ export function AutomationDialog({
                   </select>
                 </label>
               ) : (
-                <label className="space-y-1 text-xs text-muted-foreground">
-                  Start from
-                  <select
-                    className={FIELD}
-                    value={form.base_branch ?? ''}
-                    onChange={(e) => patch({ base_branch: e.target.value || null })}
-                    data-testid="automation-base"
-                  >
-                    <option value="">
-                      {form.project_id
-                        ? `Default (${defaultSourceBranch(form.project_id)})`
-                        : 'Default'}
-                    </option>
-                    {branches.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <p
+                  className="self-end pb-1.5 text-xs text-muted-foreground"
+                  data-testid="automation-base-note"
+                >
+                  {`Starts from the latest ${defaultBranch}, pulled from the remote.`}
+                </p>
               )}
             </div>
 
