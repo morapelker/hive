@@ -202,7 +202,7 @@ describe('Missed times', () => {
     open()
     expect(screen.getByTestId('automation-grace-hint')).toHaveTextContent('logged as missed')
     fireEvent.change(screen.getByTestId('automation-grace'), { target: { value: '0' } })
-    expect(screen.getByTestId('automation-grace-hint')).toHaveTextContent('Only runs on time')
+    expect(screen.getByTestId('automation-grace-hint')).toHaveTextContent('about a minute of slack')
   })
 })
 

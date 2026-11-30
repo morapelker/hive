@@ -487,7 +487,7 @@ export function AutomationDialog({
                 <p className="text-[11px] leading-snug" data-testid="automation-grace-hint">
                   {form.missed_grace_minutes > 0
                     ? 'Later than that, it is logged as missed. Several missed times run once.'
-                    : 'Only runs on time: a time missed while Hive was closed is skipped.'}
+                    : 'Runs only on time (about a minute of slack): a time missed while Hive was closed is skipped.'}
                 </p>
               </label>
               <div className="space-y-1 text-xs text-muted-foreground">
