@@ -183,14 +183,14 @@ export const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
     label: 'Push to Remote',
     description: 'Push commits to the remote repository',
     category: 'git',
-    defaultBinding: { key: 'p', modifiers: ['meta', 'shift'] }
+    defaultBinding: { key: 'u', modifiers: ['meta', 'shift'] }
   },
   {
     id: 'git:pull',
     label: 'Pull from Remote',
     description: 'Pull commits from the remote repository',
     category: 'git',
-    defaultBinding: { key: 'l', modifiers: ['meta', 'shift'] }
+    defaultBinding: { key: 'p', modifiers: ['meta', 'shift'] }
   },
   {
     id: 'nav:reveal-active-workspace',

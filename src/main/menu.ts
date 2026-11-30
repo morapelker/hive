@@ -250,14 +250,14 @@ export function buildMenu(mainWindow: BrowserWindow, isDev: boolean): Menu {
         {
           id: 'git-push',
           label: 'Push',
-          accelerator: 'CmdOrCtrl+Shift+P',
+          accelerator: 'CmdOrCtrl+Shift+U',
           enabled: false,
           click: () => send('menu:push')
         },
         {
           id: 'git-pull',
           label: 'Pull',
-          accelerator: 'CmdOrCtrl+Shift+L',
+          accelerator: 'CmdOrCtrl+Shift+P',
           enabled: false,
           click: () => send('menu:pull')
         },

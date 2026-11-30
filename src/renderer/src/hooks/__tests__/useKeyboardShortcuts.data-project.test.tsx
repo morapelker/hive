@@ -3,8 +3,9 @@
 // session. Nothing may act on them: Tab / Shift+Tab move focus in the client's forms (a typed
 // confirmation, a filter value, the assistant composer…) instead of flipping the hidden session's
 // mode, Cmd+T / Cmd+D / Cmd+W forwarded by the main process neither create a session, open file
-// search nor close a hidden file tab, git keys never push the hidden worktree and the menu shows
-// no active session. Next / previous project walks the merged sidebar, data projects included.
+// search nor close a hidden file tab, git keys never push or pull the hidden worktree and the menu
+// shows no active session. Next / previous project walks the merged sidebar, data projects
+// included.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -100,6 +101,7 @@ const toggleSuperPlanShortcut = vi.fn()
 const createSession = vi.fn(async () => ({ success: true }))
 const requestCloseFile = vi.fn()
 const push = vi.fn(async () => ({ success: true }))
+const pull = vi.fn(async () => ({ success: true }))
 
 beforeEach(() => {
   forwarded.newSession.length = 0
@@ -119,7 +121,7 @@ beforeEach(() => {
     worktreesByProject: new Map([['p-behind', [{ id: 'wt-behind', path: '/repo/behind' }]]])
   } as never)
   useFileViewerStore.setState({ activeFilePath: '/repo/behind/a.ts', requestCloseFile } as never)
-  useGitStore.setState({ push, isPushing: false } as never)
+  useGitStore.setState({ push, pull, isPushing: false, isPulling: false } as never)
   useDataProjectStore.setState({ projects: [sampleDataProject()], selectedDataProjectId: 'dp-1' })
 })
 
@@ -161,15 +163,18 @@ describe('Tab and Shift+Tab with a data project open', () => {
     expect(SESSION_SCOPED_SHORTCUTS.has('session:mode-toggle')).toBe(true)
     expect(SESSION_SCOPED_SHORTCUTS.has('session:super-plan-toggle')).toBe(true)
     render(<Harness />)
-    // ⌘⇧P (git:push) from a non-input element.
-    fireEvent.keyDown(screen.getByTestId('toolbar-button'), {
-      key: 'p',
-      metaKey: true,
-      shiftKey: true
-    })
+    // ⌘⇧P (git:pull) and ⌘⇧U (git:push) from a non-input element.
+    for (const key of ['p', 'u']) {
+      fireEvent.keyDown(screen.getByTestId('toolbar-button'), {
+        key,
+        metaKey: true,
+        shiftKey: true
+      })
+    }
     // ⌘] / ⌘[ (next / previous session) and ⌥T (model variant).
     fireEvent.keyDown(screen.getByTestId('toolbar-button'), { key: ']', metaKey: true })
     expect(push).not.toHaveBeenCalled()
+    expect(pull).not.toHaveBeenCalled()
     expect(useSessionStore.getState().activeSessionId).toBe('session-behind')
   })
 })

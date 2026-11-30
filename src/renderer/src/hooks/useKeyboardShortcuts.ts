@@ -1049,23 +1049,7 @@ function getShortcutHandlers(
       binding: getEffectiveBinding('git:pull'),
       allowInInput: false,
       handler: () => {
-        const worktreePath = getActiveWorktreePath()
-        if (!worktreePath) {
-          toast.error('Please select a worktree first')
-          return
-        }
-        const { isPulling } = useGitStore.getState()
-        if (isPulling) return
-        useGitStore
-          .getState()
-          .pull(worktreePath)
-          .then((result) => {
-            if (result.success) {
-              toastPullSuccess(result)
-            } else if (!result.cancelled) {
-              toast.error(result.error || 'Failed to pull')
-            }
-          })
+        pullFromRemote()
       }
     },
 
@@ -1254,6 +1238,44 @@ function getActiveWorktreePath(): string | null {
 }
 
 /**
+ * Where a pull lands: the worktree on screen, otherwise the base checkout of the project
+ * selected in the sidebar — a project can be selected with none of its worktrees open, and
+ * pulling it means pulling its base branch. A connection (or connection project) on screen has
+ * several repositories and its own "Pull all": not a target here.
+ */
+function getPullTargetPath(): string | null {
+  const worktreePath = getActiveWorktreePath()
+  if (worktreePath) return worktreePath
+  if (isDataProjectOpen()) return null
+  if (useConnectionStore.getState().selectedConnectionId) return null
+
+  const { selectedProjectId, projects } = useProjectStore.getState()
+  const project = projects.find((p) => p.id === selectedProjectId)
+  if (!project || project.kind === 'connection') return null
+  // The base worktree's row when it is loaded; the project's own folder is the same checkout.
+  const base = useWorktreeStore.getState().getDefaultWorktree(project.id)
+  return base?.path ?? (project.path || null)
+}
+
+/** Git pull from the keyboard shortcut or the Git menu. */
+function pullFromRemote(): void {
+  const targetPath = getPullTargetPath()
+  if (!targetPath) {
+    toast.error('Please select a project or worktree first')
+    return
+  }
+  const { isPulling, pull } = useGitStore.getState()
+  if (isPulling) return
+  void pull(targetPath).then((result) => {
+    if (result.success) {
+      toastPullSuccess(result)
+    } else if (!result.cancelled) {
+      toast.error(result.error || 'Failed to pull')
+    }
+  })
+}
+
+/**
  * Listens for menu:* IPC channels sent from the application menu and
  * dispatches them to the appropriate store actions / custom events.
  */
@@ -1328,23 +1350,7 @@ function useMenuActionListeners(): void {
         })
     })
 
-    on('menu:pull', () => {
-      const worktreePath = getActiveWorktreePath()
-      if (!worktreePath) {
-        toast.error('Please select a worktree first')
-        return
-      }
-      useGitStore
-        .getState()
-        .pull(worktreePath)
-        .then((result) => {
-          if (result.success) {
-            toastPullSuccess(result)
-          } else if (!result.cancelled) {
-            toast.error(result.error || 'Failed to pull')
-          }
-        })
-    })
+    on('menu:pull', pullFromRemote)
 
     on('menu:stage-all', () => {
       const worktreePath = getActiveWorktreePath()

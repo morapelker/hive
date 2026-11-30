@@ -105,7 +105,7 @@ const sampleCommands: Command[] = [
     description: 'Push commits to the remote repository',
     category: 'git',
     icon: 'Upload',
-    shortcut: '⌘⇧P',
+    shortcut: '⌘⇧U',
     keywords: ['push', 'upload', 'remote', 'git'],
     action: vi.fn()
   },
@@ -438,7 +438,7 @@ describe('Session 6: Command Palette', () => {
     test('Git push shows correct shortcut', () => {
       const pushCmd = sampleCommands.find((c) => c.id === 'git:push')
 
-      expect(pushCmd?.shortcut).toBe('⌘⇧P')
+      expect(pushCmd?.shortcut).toBe('⌘⇧U')
     })
 
     test('Session history shows K shortcut', () => {
