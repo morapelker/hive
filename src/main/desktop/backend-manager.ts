@@ -144,8 +144,14 @@ export interface StartDesktopBackendInput {
   readonly executablePath?: string
   readonly readinessTimeoutMs?: number
   readonly readinessIntervalMs?: number
-  readonly restartLimit?: number
   readonly headless?: boolean
+}
+
+/** How a backend process ended: its exit code or the signal that ended it, or why it never started. */
+interface BackendExit {
+  readonly code: number | null
+  readonly signal: NodeJS.Signals | null
+  readonly error?: string
 }
 
 interface BackendManagerDeps {
@@ -164,15 +170,25 @@ interface BackendManagerDeps {
 
 const DEFAULT_READINESS_TIMEOUT_MS = 30_000
 const DEFAULT_READINESS_INTERVAL_MS = 100
-const DEFAULT_RESTART_LIMIT = 2
 const READINESS_PATH = '/.well-known/hive/environment'
 // A child that is alive but no longer answering HTTP (event loop saturated, DB lock, deadlock)
 // never fires 'exit'; the watchdog pings it so the perf log can date the hang.
 const WATCHDOG_INTERVAL_MS = 15_000
 const WATCHDOG_PING_TIMEOUT_MS = 10_000
 const BACKEND_UNRESPONSIVE_AFTER = 3
-// After this long alive, crashes no longer accumulate toward the restart limit.
-const RESTART_BUDGET_RESET_AFTER_MS = 10 * 60_000
+// The backend process is always restarted: whenever it exits while the app runs it is started
+// again, without a fixed number of attempts. The pause before a restart grows: the first comes
+// after BACKEND_RESTART_PAUSE_MS, each further one in a row after twice the pause before, up to
+// BACKEND_RESTART_PAUSE_MAX_MS. The window finds the new process by itself: its socket connects
+// again.
+export const BACKEND_RESTART_PAUSE_MS = 500
+export const BACKEND_RESTART_PAUSE_MAX_MS = 30_000
+// After this long alive, a child's exit is the first of a row again: the pause starts over.
+const RESTART_PAUSE_RESET_AFTER_MS = 10 * 60_000
+
+/** The pause before the restart that follows the `attempt`th exit in a row, counted from 1. */
+export const backendRestartPauseMs = (attempt: number): number =>
+  Math.min(BACKEND_RESTART_PAUSE_MS * 2 ** Math.max(0, attempt - 1), BACKEND_RESTART_PAUSE_MAX_MS)
 
 let openCodeConnectHandler:
   | ((worktreePath: string, hiveSessionId: string) => Promise<OpenCodeConnectResult>)
@@ -623,8 +639,13 @@ export const startDesktopBackend = async (
   })
 
   let stopping = false
+  /** Exits in a row: since the app started, or since a child last stayed up for the stable period. */
   let restartCount = 0
+  /** A restart that is decided and not yet started. */
+  let restartTimer: ReturnType<typeof setTimeout> | null = null
   let processRef: ChildProcess | null = null
+  /** What the app has once its first backend process answered; null while it starts. */
+  let started: StartedDesktopBackend | null = null
   const spawnProcess = deps.spawnProcess ?? spawn
   const fetchImpl = deps.fetch ?? fetch
   const setTimeoutImpl = deps.setTimeout ?? setTimeout
@@ -706,10 +727,10 @@ export const startDesktopBackend = async (
     watchdog.unref?.()
     const stableTimer = setTimeoutImpl(() => {
       if (processRef === child && restartCount > 0) {
-        log.info('Desktop backend stable, restart budget reset', { restartCount })
+        log.info('Desktop backend stable, restart pause reset', { restartCount })
         restartCount = 0
       }
-    }, RESTART_BUDGET_RESET_AFTER_MS)
+    }, RESTART_PAUSE_RESET_AFTER_MS)
     stableTimer.unref?.()
 
     child.on('message', (message) => {
@@ -721,36 +742,69 @@ export const startDesktopBackend = async (
     child.stderr?.on('data', (chunk) => {
       log.warn('Backend stderr', { text: String(chunk) })
     })
-    child.once('exit', (code, signal) => {
+    // The end of this child, heard once: Node says 'exit' for a process that ended and 'error'
+    // alone for one that could not be started, and may say both.
+    let gone = false
+    const onGone = (how: BackendExit): void => {
+      if (gone) return
+      gone = true
       clearIntervalImpl(watchdog)
       clearTimeoutImpl(stableTimer)
       if (processRef === child) processRef = null
       if (stopping) return
 
-      log.warn('Desktop backend exited unexpectedly', {
-        code: code ?? null,
-        signal: signal ?? null
-      })
+      log.warn('Desktop backend exited unexpectedly', { code: how.code, signal: how.signal })
       getElectronMainPerfLogger().mark('backend-exit', {
-        code: code ?? null,
-        signal: signal ?? null,
+        code: how.code,
+        signal: how.signal,
         restartCount
       })
-      if (restartCount >= (input.restartLimit ?? DEFAULT_RESTART_LIMIT)) {
-        log.error('Desktop backend restart limit reached', undefined, { restartCount })
+      restartAfter(how)
+    }
+    child.once('exit', (code, signal) => onGone({ code: code ?? null, signal: signal ?? null }))
+    child.on('error', (error: Error) => {
+      // A process that could not be started has no pid, and no 'exit' follows: that is its end.
+      // Any other error (a signal or a message that could not be delivered) leaves it running.
+      if (child.pid !== undefined || gone) {
+        log.warn('Desktop backend process error', { error: error.message })
         return
       }
-
-      restartCount += 1
-      const delayMs = Math.min(500 * 2 ** (restartCount - 1), 5_000)
-      setTimeoutImpl(() => {
-        if (!stopping && getCurrentBackend()) {
-          processRef = spawnBackend()
-        }
-      }, delayMs)
+      log.error('Desktop backend could not be started', error)
+      onGone({ code: null, signal: null, error: error.message })
     })
 
     return child
+  }
+
+  /**
+   * The backend process ended while the app runs: it is started again after a pause, however
+   * often that has happened before.
+   */
+  const restartAfter = (how: BackendExit): void => {
+    // The app has no backend yet: a process that ends before the first one answered fails the
+    // start of the app (the caller's wait for it runs out).
+    if (!started || getCurrentBackend() !== started) return
+    restartCount += 1
+    const pauseMs = backendRestartPauseMs(restartCount)
+    log.warn('Starting the desktop backend again', {
+      code: how.code,
+      signal: how.signal,
+      ...(how.error ? { error: how.error } : {}),
+      attempt: restartCount,
+      pauseMs
+    })
+    restartTimer = setTimeoutImpl(() => {
+      restartTimer = null
+      if (stopping || !started || getCurrentBackend() !== started) return
+      try {
+        processRef = spawnBackend()
+      } catch (error) {
+        // Not even asked for: the next attempt follows after the next pause.
+        const failure = error instanceof Error ? error : new Error(String(error))
+        log.error('Desktop backend could not be started', failure)
+        restartAfter({ code: null, signal: null, error: failure.message })
+      }
+    }, pauseMs)
   }
 
   processRef = spawnBackend()
@@ -762,11 +816,12 @@ export const startDesktopBackend = async (
     })
   } catch (error) {
     stopping = true
-    processRef.kill('SIGTERM')
+    // Null when the process ended by itself before it answered.
+    processRef?.kill('SIGTERM')
     throw error
   }
 
-  const started: StartedDesktopBackend = {
+  started = {
     config,
     bootstrap: {
       httpBaseUrl: config.httpBaseUrl,
@@ -777,6 +832,8 @@ export const startDesktopBackend = async (
     getHealth: () => health,
     stop: async () => {
       stopping = true
+      if (restartTimer !== null) clearTimeoutImpl(restartTimer)
+      restartTimer = null
       const child = processRef
       processRef = null
       if (!child || child.killed) return
