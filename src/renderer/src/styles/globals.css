@@ -642,6 +642,29 @@
   filter: hue-rotate(85deg) saturate(1.1) brightness(0.98) drop-shadow(0 1px 1px #0009);
 }
 
+/* A ticket whose session waits for a permission (TicketPermissionGutter): the icon in the
+   gutter on the card's right edge swells and brightens. Compositor-only (transform and
+   opacity) and off under prefers-reduced-motion. */
+@keyframes ticket-permission-nudge {
+  0%,
+  100% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+.ticket-permission-icon {
+  animation: ticket-permission-nudge 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticket-permission-icon {
+    animation: none;
+  }
+}
+
 /* Pulse wave (worktree "working" indicator) — scrolls the repeating wave left.
    Uses a CSS transform animation instead of SVG SMIL so it can be GPU-composited
    and won't stutter when the main thread is busy. The path repeats every 12 user

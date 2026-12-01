@@ -55,6 +55,8 @@ import { HighlightedText } from './HighlightedText'
 import { ticketPillBaseClass, ticketPillClass } from './pill'
 import { TicketModelBadge } from './TicketModelBadge'
 import { TicketKeyBadge } from './TicketKeyBadge'
+import { TicketPermissionGutter } from './TicketPermissionGutter'
+import { ticketPermissionKindOf, type TicketPermissionKind } from './ticket-permission'
 import { UpdateStatusModal } from './UpdateStatusModal'
 import { RemoteTerminalDialog } from './RemoteTerminalDialog'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
@@ -144,6 +146,8 @@ import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
 import { useShellCommandRunStore } from '@/stores/useShellCommandRunStore'
 import { ticketLaunchLabel, useTicketLaunchStore } from '@/stores/useTicketLaunchStore'
 import { useQuestionStore } from '@/stores/useQuestionStore'
+import { usePermissionStore } from '@/stores/usePermissionStore'
+import { useCommandApprovalStore } from '@/stores/useCommandApprovalStore'
 import { usePinnedStore } from '@/stores/usePinnedStore'
 import { useFavoriteTicketsStore } from '@/stores/useFavoriteTicketsStore'
 import { useFileViewerStore } from '@/stores/useFileViewerStore'
@@ -869,6 +873,51 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
     )
   )
   const isAsking = isAskingFromQuestionStore || isAskingFromStatus
+  // ── The session stopped for the user to allow something ────────
+  // A permission or a command to approve: the card wears the amber gutter on its right edge.
+  // The status says so; a request held for the session says so too (and what is asked), as a
+  // pending question does above.
+  const permissionStatus = useWorktreeStatusStore(
+    useCallback(
+      (state) =>
+        ticket.current_session_id
+          ? ticketPermissionKindOf(state.sessionStatuses[ticket.current_session_id]?.status)
+          : null,
+      [ticket.current_session_id]
+    )
+  )
+  const pendingPermission = usePermissionStore(
+    useCallback(
+      (state) =>
+        ticket.current_session_id
+          ? (state.pendingBySession.get(ticket.current_session_id)?.[0] ?? null)
+          : null,
+      [ticket.current_session_id]
+    )
+  )
+  const pendingCommandApproval = useCommandApprovalStore(
+    useCallback(
+      (state) =>
+        ticket.current_session_id
+          ? (state.pendingBySession.get(ticket.current_session_id)?.[0] ?? null)
+          : null,
+      [ticket.current_session_id]
+    )
+  )
+  const permissionKind: TicketPermissionKind | null = isArchived
+    ? null
+    : (permissionStatus ??
+      (pendingCommandApproval ? 'command_approval' : pendingPermission ? 'permission' : null))
+  const permissionDetail =
+    permissionKind === 'command_approval'
+      ? pendingCommandApproval
+        ? [pendingCommandApproval.toolName, pendingCommandApproval.commandStr]
+            .filter(Boolean)
+            .join(' · ')
+        : null
+      : permissionKind === 'permission' && pendingPermission
+        ? [pendingPermission.permission, pendingPermission.patterns?.[0]].filter(Boolean).join(' · ')
+        : null
   // A document run's ticket whose session was told to resolve merge conflicts: its progress
   // bar wears the conflict red while it does, as a manual conflict fix does.
   const isResolvingConflicts = useDocumentFlowStore((s) =>
@@ -2018,10 +2067,23 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                   !isError && !isSidebarHoverHighlighted && ticket.mark === 'common' && 'border-l-2 !border-l-green-500',
                   !isError && !isSidebarHoverHighlighted && ticket.mark === 'rare' && 'border-l-2 !border-l-blue-500',
                   !isError && !isSidebarHoverHighlighted && ticket.mark === 'epic' && 'border-l-2 !border-l-pink-500',
-                  !isError && !isSidebarHoverHighlighted && ticket.mark === 'legendary' && 'border-l-2 !border-l-orange-500'
+                  !isError && !isSidebarHoverHighlighted && ticket.mark === 'legendary' && 'border-l-2 !border-l-orange-500',
+                  // The session waits for a permission: room for the gutter on the right edge
+                  permissionKind && 'relative',
+                  permissionKind && (isDocumentRunTicket ? 'pr-[34px]' : 'pr-8')
                 )}
               >
             {isDocumentRunTicket && <EliteDragonIcon look={eliteLook} />}
+            {/* The session waits for a permission or a command approval: the gutter on the
+                right edge. A click on it opens the ticket, as anywhere else on the card. */}
+            {permissionKind && (
+              <TicketPermissionGutter
+                kind={permissionKind}
+                detail={permissionDetail}
+                // The torn bottom edge of a shell-command ticket is square
+                className={isShellCommandTicket ? 'rounded-br-none' : undefined}
+              />
+            )}
             {/* Title + top-right indicators */}
             <div
               className={cn(
