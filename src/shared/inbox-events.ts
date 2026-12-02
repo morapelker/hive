@@ -8,11 +8,13 @@ import type { SessionStatusType } from './types/session-status'
  */
 
 export interface InboxEventContext {
+  /** The entry's title: the project's name, or the connection's for a chat in a connection. */
   projectName: string
   sessionName: string
   projectId: string | null
   worktreeId: string | null
   sessionId: string
+  connectionId?: string | null
 }
 
 const WORKING_STATUSES: ReadonlySet<SessionStatusType> = new Set(['working', 'planning'])
@@ -73,6 +75,7 @@ export function buildInboxNotification(
     body: inboxBody(kind, context.sessionName),
     project_id: context.projectId,
     worktree_id: context.worktreeId,
-    session_id: context.sessionId
+    session_id: context.sessionId,
+    connection_id: context.connectionId ?? null
   }
 }

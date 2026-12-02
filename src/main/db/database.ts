@@ -963,7 +963,34 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
 
   /** Idempotently ensure the notification inbox table exists (repair for v66). */
   private ensureNotificationTables(): void {
-    this.getDb().exec(NOTIFICATIONS_TABLES_SQL)
+    const db = this.getDb()
+    db.exec(NOTIFICATIONS_TABLES_SQL)
+    // The connection an entry is about: a connection keeps one entry, not one per chat.
+    // One transaction: an upgrade cut short rolls back whole and runs again on the next start,
+    // instead of leaving the column without its backfill.
+    db.transaction(() => {
+      if (!this.safeAddColumn('notifications', 'connection_id', 'TEXT DEFAULT NULL')) return
+      // Entries written before the column existed: take the connection from their session,
+      // then keep only the newest entry of each connection.
+      db.exec(`
+        UPDATE notifications
+           SET connection_id = (SELECT s.connection_id FROM sessions s WHERE s.id = notifications.session_id)
+         WHERE connection_id IS NULL AND session_id IS NOT NULL;
+        DELETE FROM notifications
+         WHERE connection_id IS NOT NULL
+           AND rowid NOT IN (
+             SELECT rowid FROM (
+               SELECT rowid, ROW_NUMBER() OVER (
+                 PARTITION BY connection_id ORDER BY created_at DESC, rowid DESC
+               ) AS rank
+               FROM notifications WHERE connection_id IS NOT NULL
+             ) WHERE rank = 1
+           );
+      `)
+    })()
+    db.exec(
+      'CREATE INDEX IF NOT EXISTS idx_notifications_connection ON notifications(connection_id)'
+    )
   }
 
   /**
@@ -1032,12 +1059,13 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     }
   }
 
-  private safeAddColumn(table: string, column: string, definition: string): void {
+  /** Add a column unless it exists. Returns whether it was added just now. */
+  private safeAddColumn(table: string, column: string, definition: string): boolean {
     const db = this.getDb()
     const columns = db.pragma(`table_info(${table})`) as { name: string }[]
-    if (!columns.some((c) => c.name === column)) {
-      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
-    }
+    if (columns.some((c) => c.name === column)) return false
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+    return true
   }
 
   /**
@@ -5743,6 +5771,7 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       project_id: (row.project_id as string) ?? null,
       worktree_id: (row.worktree_id as string) ?? null,
       session_id: (row.session_id as string) ?? null,
+      connection_id: (row.connection_id as string) ?? null,
       created_at: row.created_at as string,
       read_at: (row.read_at as string) ?? null
     }
@@ -5765,29 +5794,40 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     return row.count
   }
 
+  /**
+   * Add an entry. An entry about a connection replaces the connection's older entries: the
+   * inbox keeps one entry per connection (its latest news), whichever of its chats it is from.
+   */
   createNotification(data: AppNotificationCreate): AppNotification {
     const db = this.getDb()
     const id = data.id ?? randomUUID()
     const createdAt = new Date().toISOString()
-    db.prepare(
-      `INSERT INTO notifications (id, kind, title, body, project_id, worktree_id, session_id, created_at, read_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-    ).run(
-      id,
-      data.kind,
-      data.title,
-      data.body,
-      data.project_id ?? null,
-      data.worktree_id ?? null,
-      data.session_id ?? null,
-      createdAt
-    )
-    // Keep only the newest MAX_NOTIFICATIONS rows.
-    db.prepare(
-      `DELETE FROM notifications WHERE id IN (
-         SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
-       )`
-    ).run(DatabaseService.MAX_NOTIFICATIONS)
+    const connectionId = data.connection_id ?? null
+    db.transaction(() => {
+      if (connectionId) {
+        db.prepare('DELETE FROM notifications WHERE connection_id = ?').run(connectionId)
+      }
+      db.prepare(
+        `INSERT INTO notifications (id, kind, title, body, project_id, worktree_id, session_id, connection_id, created_at, read_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+      ).run(
+        id,
+        data.kind,
+        data.title,
+        data.body,
+        data.project_id ?? null,
+        data.worktree_id ?? null,
+        data.session_id ?? null,
+        connectionId,
+        createdAt
+      )
+      // Keep only the newest MAX_NOTIFICATIONS rows.
+      db.prepare(
+        `DELETE FROM notifications WHERE id IN (
+           SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
+         )`
+      ).run(DatabaseService.MAX_NOTIFICATIONS)
+    })()
     return this.mapNotificationRow({
       id,
       kind: data.kind,
@@ -5796,6 +5836,7 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       project_id: data.project_id ?? null,
       worktree_id: data.worktree_id ?? null,
       session_id: data.session_id ?? null,
+      connection_id: connectionId,
       created_at: createdAt,
       read_at: null
     })
@@ -5833,6 +5874,75 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     return this.getDb()
       .prepare('UPDATE notifications SET read_at = ? WHERE session_id = ? AND read_at IS NULL')
       .run(new Date().toISOString(), sessionId).changes
+  }
+
+  /**
+   * Mark every unread entry about what the user is looking at read: the session itself, plus
+   * the whole connection or worktree it is in (entering it counts as reading its entries).
+   */
+  markScopeNotificationsRead(scope: {
+    sessionId?: string | null
+    connectionId?: string | null
+    worktreeId?: string | null
+  }): number {
+    const clauses: string[] = []
+    const params: string[] = []
+    if (scope.sessionId) {
+      clauses.push('session_id = ?')
+      params.push(scope.sessionId)
+    }
+    if (scope.connectionId) {
+      clauses.push('connection_id = ?')
+      params.push(scope.connectionId)
+    }
+    if (scope.worktreeId) {
+      clauses.push('worktree_id = ?')
+      params.push(scope.worktreeId)
+    }
+    if (clauses.length === 0) return 0
+    return this.getDb()
+      .prepare(
+        `UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND (${clauses.join(' OR ')})`
+      )
+      .run(new Date().toISOString(), ...params).changes
+  }
+
+  /** Delete every entry about one session (the user sent it a new prompt). */
+  deleteSessionNotifications(sessionId: string): number {
+    return this.getDb().prepare('DELETE FROM notifications WHERE session_id = ?').run(sessionId)
+      .changes
+  }
+
+  /** Delete unread "completed" entries created before `cutoff` (ISO timestamp). */
+  deleteUnreadCompletedNotificationsBefore(cutoff: string): number {
+    return this.getDb()
+      .prepare(
+        `DELETE FROM notifications
+          WHERE kind = 'session_completed' AND read_at IS NULL AND created_at < ?`
+      )
+      .run(cutoff).changes
+  }
+
+  /**
+   * Delete entries about something that is gone: a deleted session, project or connection, or
+   * a deleted or archived worktree. Opening them would lead nowhere.
+   */
+  pruneOrphanedNotifications(): number {
+    return this.getDb()
+      .prepare(
+        `DELETE FROM notifications
+          WHERE (session_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = notifications.session_id))
+             OR (worktree_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM worktrees w
+                                  WHERE w.id = notifications.worktree_id
+                                    AND w.status IS NOT 'archived'))
+             OR (connection_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.id = notifications.connection_id))
+             OR (project_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = notifications.project_id))`
+      )
+      .run().changes
   }
 
   /** Delete entries read before `cutoff` (ISO timestamp). Unread entries are kept. */

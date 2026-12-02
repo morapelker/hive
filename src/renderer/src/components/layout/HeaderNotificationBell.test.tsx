@@ -31,6 +31,7 @@ const make = (id: string, read_at: string | null = null): AppNotification => ({
   id,
   kind: 'question',
   title: 'Hive',
+  connection_id: null,
   body: `"${id}" needs your answer`,
   project_id: 'p1',
   worktree_id: 'w1',

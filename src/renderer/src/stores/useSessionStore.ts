@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { emitSessionClosed } from '@/lib/session-close-events'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import type { SelectedModel } from './useSettingsStore'
 import { useWorktreeStore } from './useWorktreeStore'
@@ -1376,6 +1377,7 @@ export const useSessionStore = create<SessionState>()(
             })
 
             pushQueuedState(sessionId, false)
+            emitSessionClosed(sessionId)
             return { success: true }
           } catch (error) {
             return {

@@ -38,6 +38,19 @@ export function markNextWorkingStatusExplicit(sessionId: string): void {
   pendingExplicitWorking.add(sessionId)
 }
 
+const userPromptListeners = new Set<(sessionId: string) => void>()
+
+/**
+ * Called each time the user sends a session a new prompt: a working/planning status counted as
+ * an explicit send (see setSessionStatus). Returns the unsubscribe function.
+ */
+export function onUserPromptSent(listener: (sessionId: string) => void): () => void {
+  userPromptListeners.add(listener)
+  return () => {
+    userPromptListeners.delete(listener)
+  }
+}
+
 export interface SessionStatusEntry {
   status: SessionStatusType
   timestamp: number
@@ -298,6 +311,15 @@ export const useWorktreeStatusStore = create<WorktreeStatusState>((set, get) => 
           metadata?.reason === 'claude_cli_plan_followup'
       }
       notifyKanbanSessionSync(sessionId, { type: 'session_working', explicitSend })
+      if (explicitSend) {
+        for (const listener of userPromptListeners) {
+          try {
+            listener(sessionId)
+          } catch {
+            // A listener must never break a status update.
+          }
+        }
+      }
     } else if (status === null) {
       // A cleared status means the run is gone (canceled dispatch, teardown,
       // interrupt) — pending unloaded-project reopen recoveries die with it.

@@ -1,9 +1,11 @@
 import { Effect } from 'effect'
 import { z } from 'zod'
 import type { AppNotification, AppNotificationCreate } from '../../../main/db'
+import type { NotificationReadScope } from '../../../shared/notification-inbox'
 import {
   NOTIFICATIONS_CHANGED_CHANNEL,
-  READ_NOTIFICATION_TTL_MS
+  READ_NOTIFICATION_TTL_MS,
+  UNREAD_COMPLETED_TTL_MS
 } from '../../../shared/notification-inbox'
 import type { EventBus } from '../../events/event-bus'
 import type { RpcHandler } from '../router'
@@ -18,6 +20,8 @@ export interface NotificationsRpcService {
   ) => Effect.Effect<AppNotification | null, unknown, never>
   readonly markAllRead: () => Effect.Effect<number, unknown, never>
   readonly markSessionRead: (sessionId: string) => Effect.Effect<number, unknown, never>
+  readonly markScopeRead: (scope: NotificationReadScope) => Effect.Effect<number, unknown, never>
+  readonly deleteForSession: (sessionId: string) => Effect.Effect<number, unknown, never>
   readonly delete: (id: string) => Effect.Effect<boolean, unknown, never>
   readonly clear: () => Effect.Effect<number, unknown, never>
 }
@@ -47,24 +51,36 @@ const createParamsSchema = z
     body: z.string(),
     project_id: z.string().nullable().optional(),
     worktree_id: z.string().nullable().optional(),
-    session_id: z.string().nullable().optional()
+    session_id: z.string().nullable().optional(),
+    connection_id: z.string().nullable().optional()
   })
   .strict() satisfies z.ZodType<AppNotificationCreate>
 
 const setReadParamsSchema = z.object({ id: z.string().min(1), read: z.boolean() }).strict()
 const idParamsSchema = z.object({ id: z.string().min(1) }).strict()
 const sessionParamsSchema = z.object({ sessionId: z.string().min(1) }).strict()
+const scopeParamsSchema = z
+  .object({
+    sessionId: z.string().min(1).nullable().optional(),
+    connectionId: z.string().min(1).nullable().optional(),
+    worktreeId: z.string().min(1).nullable().optional()
+  })
+  .strict() satisfies z.ZodType<NotificationReadScope>
 
-/** Runs `work` against the database, then tells every client the inbox changed. */
+/**
+ * Runs `work` against the database, then tells every client the inbox changed. With
+ * `changed`, only when it says the result changed something.
+ */
 const mutate = <T>(
   eventBus: EventBus | undefined,
-  work: (db: ReturnType<typeof import('../../../main/db').getDatabase>) => T
+  work: (db: ReturnType<typeof import('../../../main/db').getDatabase>) => T,
+  changed: (result: T) => boolean = () => true
 ): Effect.Effect<T, unknown, never> =>
   Effect.tryPromise({
     try: async () => {
       const { getDatabase } = await import('../../../main/db')
       const result = work(getDatabase())
-      if (eventBus) {
+      if (eventBus && changed(result)) {
         void Effect.runPromise(
           eventBus.publish({ channel: NOTIFICATIONS_CHANGED_CHANNEL, payload: {} })
         )
@@ -80,10 +96,14 @@ export const makeLiveNotificationsRpcService = (eventBus?: EventBus): Notificati
       try: async () => {
         const { getDatabase } = await import('../../../main/db')
         const db = getDatabase()
-        // Read entries expire an hour after they were read; drop them before listing.
-        db.deleteNotificationsReadBefore(
-          new Date(Date.now() - READ_NOTIFICATION_TTL_MS).toISOString()
+        const now = Date.now()
+        // Read entries expire an hour after they were read, unread "completed" ones a day after
+        // they were made, and entries about a deleted or archived target right away.
+        db.deleteNotificationsReadBefore(new Date(now - READ_NOTIFICATION_TTL_MS).toISOString())
+        db.deleteUnreadCompletedNotificationsBefore(
+          new Date(now - UNREAD_COMPLETED_TTL_MS).toISOString()
         )
+        db.pruneOrphanedNotifications()
         return db.listNotifications(limit)
       },
       catch: (cause) => cause
@@ -101,6 +121,15 @@ export const makeLiveNotificationsRpcService = (eventBus?: EventBus): Notificati
   markAllRead: () => mutate(eventBus, (db) => db.markAllNotificationsRead()),
   markSessionRead: (sessionId) =>
     mutate(eventBus, (db) => db.markSessionNotificationsRead(sessionId)),
+  markScopeRead: (scope) => mutate(eventBus, (db) => db.markScopeNotificationsRead(scope)),
+  // Sent on every prompt and every closed chat: stay quiet when there was nothing to delete,
+  // or each of them would make every window reload the inbox.
+  deleteForSession: (sessionId) =>
+    mutate(
+      eventBus,
+      (db) => db.deleteSessionNotifications(sessionId),
+      (deleted) => deleted > 0
+    ),
   delete: (id) => mutate(eventBus, (db) => db.deleteNotification(id)),
   clear: () => mutate(eventBus, (db) => db.clearNotifications())
 })
@@ -173,6 +202,28 @@ export const makeNotificationsRpcHandlers = (
             catch: (cause) => cause
           })
           return yield* service.markSessionRead(sessionId)
+        })
+    ],
+    [
+      'notifications.markScopeRead',
+      (params) =>
+        Effect.gen(function* () {
+          const scope = yield* Effect.try({
+            try: () => scopeParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          return yield* service.markScopeRead(scope)
+        })
+    ],
+    [
+      'notifications.deleteForSession',
+      (params) =>
+        Effect.gen(function* () {
+          const { sessionId } = yield* Effect.try({
+            try: () => sessionParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          return yield* service.deleteForSession(sessionId)
         })
     ],
     [
