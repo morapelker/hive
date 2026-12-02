@@ -46,7 +46,21 @@ describe('buildInboxNotification', () => {
       body: '"Fix login" needs your permission',
       project_id: 'p1',
       worktree_id: 'w1',
-      session_id: 's1'
+      session_id: 's1',
+      connection_id: null
     })
+  })
+
+  it('carries the connection of a chat in a connection', () => {
+    expect(
+      buildInboxNotification('session_completed', {
+        projectName: 'alpha + beta',
+        sessionName: 'Chat',
+        projectId: 'p1',
+        worktreeId: null,
+        sessionId: 's1',
+        connectionId: 'c1'
+      })
+    ).toMatchObject({ title: 'alpha + beta', connection_id: 'c1', worktree_id: null })
   })
 })

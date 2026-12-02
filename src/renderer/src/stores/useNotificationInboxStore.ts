@@ -1,6 +1,10 @@
 import { create } from 'zustand'
 import { notificationsApi } from '@/api/notifications-api'
-import { READ_NOTIFICATION_TTL_MS, type AppNotification } from '@shared/notification-inbox'
+import {
+  READ_NOTIFICATION_TTL_MS,
+  type AppNotification,
+  type NotificationReadScope
+} from '@shared/notification-inbox'
 
 /** Inbox rows kept in memory (the server caps history at the same number). */
 const INBOX_LIMIT = 500
@@ -17,10 +21,24 @@ interface NotificationInboxState {
   markAllRead: () => Promise<void>
   /** Mark every unread entry about this session read. No request when there is none. */
   markSessionRead: (sessionId: string) => Promise<void>
+  /**
+   * Mark every unread entry about this session, connection or worktree read (the user entered
+   * it). No request when there is none.
+   */
+  markScopeRead: (scope: NotificationReadScope) => Promise<void>
   /** Drop entries read more than READ_NOTIFICATION_TTL_MS ago (the server deletes them too). */
   dropExpired: (now?: number) => void
   remove: (id: string) => Promise<void>
   clear: () => Promise<void>
+}
+
+/** Whether an entry is about something in `scope`. */
+export function inScope(item: AppNotification, scope: NotificationReadScope): boolean {
+  return (
+    (!!scope.sessionId && item.session_id === scope.sessionId) ||
+    (!!scope.connectionId && item.connection_id === scope.connectionId) ||
+    (!!scope.worktreeId && item.worktree_id === scope.worktreeId)
+  )
 }
 
 export const selectUnreadCount = (state: Pick<NotificationInboxState, 'items'>): number =>
@@ -81,6 +99,19 @@ export const useNotificationInboxStore = create<NotificationInboxState>()((set, 
     // the on-screen session read again right away, in a loop. They come back unread from the
     // server on the next load and get one more try then.
     await notificationsApi.markSessionRead(sessionId).catch(() => {})
+  },
+
+  markScopeRead: async (scope) => {
+    const previous = get().items
+    if (!previous.some((item) => item.read_at === null && inScope(item, scope))) return
+    const readAt = new Date().toISOString()
+    set({
+      items: previous.map((item) =>
+        item.read_at === null && inScope(item, scope) ? { ...item, read_at: readAt } : item
+      )
+    })
+    // No rollback on failure, for the same reason as markSessionRead.
+    await notificationsApi.markScopeRead(scope).catch(() => {})
   },
 
   dropExpired: (now = Date.now()) => {

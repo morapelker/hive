@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import { z } from 'zod'
 import type { AppNotification, AppNotificationCreate } from '../../../main/db'
+import type { NotificationReadScope } from '../../../shared/notification-inbox'
 import {
   NOTIFICATIONS_CHANGED_CHANNEL,
   READ_NOTIFICATION_TTL_MS
@@ -18,6 +19,7 @@ export interface NotificationsRpcService {
   ) => Effect.Effect<AppNotification | null, unknown, never>
   readonly markAllRead: () => Effect.Effect<number, unknown, never>
   readonly markSessionRead: (sessionId: string) => Effect.Effect<number, unknown, never>
+  readonly markScopeRead: (scope: NotificationReadScope) => Effect.Effect<number, unknown, never>
   readonly delete: (id: string) => Effect.Effect<boolean, unknown, never>
   readonly clear: () => Effect.Effect<number, unknown, never>
 }
@@ -47,13 +49,21 @@ const createParamsSchema = z
     body: z.string(),
     project_id: z.string().nullable().optional(),
     worktree_id: z.string().nullable().optional(),
-    session_id: z.string().nullable().optional()
+    session_id: z.string().nullable().optional(),
+    connection_id: z.string().nullable().optional()
   })
   .strict() satisfies z.ZodType<AppNotificationCreate>
 
 const setReadParamsSchema = z.object({ id: z.string().min(1), read: z.boolean() }).strict()
 const idParamsSchema = z.object({ id: z.string().min(1) }).strict()
 const sessionParamsSchema = z.object({ sessionId: z.string().min(1) }).strict()
+const scopeParamsSchema = z
+  .object({
+    sessionId: z.string().min(1).nullable().optional(),
+    connectionId: z.string().min(1).nullable().optional(),
+    worktreeId: z.string().min(1).nullable().optional()
+  })
+  .strict() satisfies z.ZodType<NotificationReadScope>
 
 /** Runs `work` against the database, then tells every client the inbox changed. */
 const mutate = <T>(
@@ -101,6 +111,7 @@ export const makeLiveNotificationsRpcService = (eventBus?: EventBus): Notificati
   markAllRead: () => mutate(eventBus, (db) => db.markAllNotificationsRead()),
   markSessionRead: (sessionId) =>
     mutate(eventBus, (db) => db.markSessionNotificationsRead(sessionId)),
+  markScopeRead: (scope) => mutate(eventBus, (db) => db.markScopeNotificationsRead(scope)),
   delete: (id) => mutate(eventBus, (db) => db.deleteNotification(id)),
   clear: () => mutate(eventBus, (db) => db.clearNotifications())
 })
@@ -173,6 +184,17 @@ export const makeNotificationsRpcHandlers = (
             catch: (cause) => cause
           })
           return yield* service.markSessionRead(sessionId)
+        })
+    ],
+    [
+      'notifications.markScopeRead',
+      (params) =>
+        Effect.gen(function* () {
+          const scope = yield* Effect.try({
+            try: () => scopeParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          return yield* service.markScopeRead(scope)
         })
     ],
     [

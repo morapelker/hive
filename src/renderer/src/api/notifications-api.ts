@@ -1,7 +1,8 @@
 import {
   NOTIFICATIONS_CHANGED_CHANNEL,
   type AppNotification,
-  type AppNotificationCreate
+  type AppNotificationCreate,
+  type NotificationReadScope
 } from '@shared/notification-inbox'
 import { getRendererRpcClient } from './rpc-client'
 
@@ -21,6 +22,8 @@ export const notificationsApi = {
     getRendererRpcClient().request<number>('notifications.markAllRead', {}),
   markSessionRead: async (sessionId: string): Promise<number> =>
     getRendererRpcClient().request<number>('notifications.markSessionRead', { sessionId }),
+  markScopeRead: async (scope: NotificationReadScope): Promise<number> =>
+    getRendererRpcClient().request<number>('notifications.markScopeRead', scope),
   delete: async (id: string): Promise<boolean> =>
     getRendererRpcClient().request<boolean>('notifications.delete', { id }),
   clear: async (): Promise<number> =>

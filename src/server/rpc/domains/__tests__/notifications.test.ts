@@ -13,6 +13,7 @@ const notification: AppNotification = {
   project_id: 'p1',
   worktree_id: 'w1',
   session_id: 's1',
+  connection_id: null,
   created_at: '2026-11-19T00:00:00.000Z',
   read_at: null
 }
@@ -27,6 +28,7 @@ function makeService(overrides: Partial<NotificationsRpcService> = {}): Notifica
     setRead: () => Effect.succeed(notification),
     markAllRead: () => Effect.succeed(1),
     markSessionRead: () => Effect.succeed(1),
+    markScopeRead: () => Effect.succeed(1),
     delete: () => Effect.succeed(true),
     clear: () => Effect.succeed(1),
     ...overrides
@@ -47,10 +49,33 @@ describe('notifications RPC handlers', () => {
       'notifications.delete',
       'notifications.list',
       'notifications.markAllRead',
+      'notifications.markScopeRead',
       'notifications.markSessionRead',
       'notifications.setRead',
       'notifications.unreadCount'
     ])
+  })
+
+  it('marks a connection or worktree read, and rejects unknown fields', async () => {
+    const markScopeRead = vi.fn(() => Effect.succeed(2))
+    const service = makeService({ markScopeRead })
+    await expect(
+      run(service, 'notifications.markScopeRead', { sessionId: 's1', connectionId: 'c1' })
+    ).resolves.toBe(2)
+    expect(markScopeRead).toHaveBeenCalledWith({ sessionId: 's1', connectionId: 'c1' })
+    await expect(run(service, 'notifications.markScopeRead', { other: 'x' })).rejects.toBeDefined()
+  })
+
+  it('accepts a connection id on create', async () => {
+    const create = vi.fn(() => Effect.succeed(notification))
+    await run(makeService({ create }), 'notifications.create', {
+      kind: 'session_completed',
+      title: 'alpha + beta',
+      body: '"Chat" completed',
+      session_id: 's1',
+      connection_id: 'c1'
+    })
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ connection_id: 'c1' }))
   })
 
   it('lists with and without a limit', async () => {

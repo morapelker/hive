@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   setRead: vi.fn(),
   markAllRead: vi.fn(),
   markSessionRead: vi.fn(),
+  markScopeRead: vi.fn(),
   delete: vi.fn(),
   clear: vi.fn()
 }))
@@ -13,7 +14,11 @@ vi.mock('@/api/notifications-api', () => ({ notificationsApi: api }))
 
 import { selectUnreadCount, useNotificationInboxStore } from '../useNotificationInboxStore'
 
-const make = (id: string, read_at: string | null = null): AppNotification => ({
+const make = (
+  id: string,
+  read_at: string | null = null,
+  target: Partial<Pick<AppNotification, 'worktree_id' | 'connection_id'>> = {}
+): AppNotification => ({
   id,
   kind: 'session_completed',
   title: 'Hive',
@@ -21,6 +26,8 @@ const make = (id: string, read_at: string | null = null): AppNotification => ({
   project_id: 'p1',
   worktree_id: 'w1',
   session_id: id,
+  connection_id: null,
+  ...target,
   created_at: '2026-11-19T00:00:00.000Z',
   read_at
 })
@@ -31,6 +38,7 @@ describe('useNotificationInboxStore', () => {
     api.setRead.mockResolvedValue(null)
     api.markAllRead.mockResolvedValue(0)
     api.markSessionRead.mockResolvedValue(0)
+    api.markScopeRead.mockResolvedValue(0)
     api.delete.mockResolvedValue(true)
     api.clear.mockResolvedValue(0)
     useNotificationInboxStore.setState({ items: [], loaded: false, panelOpen: false })
@@ -105,6 +113,35 @@ describe('useNotificationInboxStore', () => {
     useNotificationInboxStore.setState({ items: [make('a', '2026-11-19T01:00:00.000Z')] })
     await useNotificationInboxStore.getState().markSessionRead('a')
     expect(api.markSessionRead).not.toHaveBeenCalled()
+  })
+
+  it('marks every entry of the entered connection read, whichever chat it came from', async () => {
+    useNotificationInboxStore.setState({
+      items: [
+        make('a', null, { worktree_id: null, connection_id: 'c1' }),
+        make('b', null, { worktree_id: 'w2' })
+      ]
+    })
+    const scope = { sessionId: 'other', connectionId: 'c1', worktreeId: null }
+    await useNotificationInboxStore.getState().markScopeRead(scope)
+    const items = useNotificationInboxStore.getState().items
+    expect(items.find((i) => i.id === 'a')?.read_at).not.toBeNull()
+    expect(items.find((i) => i.id === 'b')?.read_at).toBeNull()
+    expect(api.markScopeRead).toHaveBeenCalledWith(scope)
+  })
+
+  it('marks every entry of the entered worktree read', async () => {
+    useNotificationInboxStore.setState({
+      items: [make('a'), make('b', null, { worktree_id: 'w2' })]
+    })
+    await useNotificationInboxStore.getState().markScopeRead({ sessionId: 'x', worktreeId: 'w1' })
+    expect(selectUnreadCount(useNotificationInboxStore.getState())).toBe(1)
+  })
+
+  it('sends nothing when the scope has no unread entry', async () => {
+    useNotificationInboxStore.setState({ items: [make('a', '2026-11-19T00:00:00.000Z')] })
+    await useNotificationInboxStore.getState().markScopeRead({ worktreeId: 'w1' })
+    expect(api.markScopeRead).not.toHaveBeenCalled()
   })
 
   it('drops entries read more than an hour ago and keeps the rest', () => {

@@ -4,6 +4,7 @@ import { useNotificationInboxStore } from '@/stores/useNotificationInboxStore'
 import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
 import { useSessionStore } from '@/stores/useSessionStore'
 import { useProjectStore } from '@/stores/useProjectStore'
+import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { buildInboxNotification, inboxKindForTransition } from '@/lib/notification-inbox-events'
 import { playNotificationSound, soundGroupForKind } from '@/lib/notification-sounds'
@@ -21,8 +22,13 @@ import { useDataProjectStore } from '@/stores/useDataProjectStore'
  * they are recorded whether or not the window is focused — except for the session the user is
  * looking at right now, which they already saw.
  *
+ * A chat in a connection records its entry under the connection (titled with the connection's
+ * name), and the inbox keeps one entry per connection: the newest replaces the older ones.
+ *
  * Seeing a session counts as reading it: whenever a session is on screen in the focused window
- * (opened from the inbox, the sidebar, a tab or a board), its unread entries are marked read.
+ * (opened from the inbox, the sidebar, a tab or a board), its unread entries are marked read,
+ * and so are those of the connection or worktree it is in: entering a connection or worktree
+ * reads its entries, whichever of its chats is open.
  * Read entries are dropped an hour later (READ_NOTIFICATION_TTL_MS).
  *
  * The same events play the notification sounds. The two are separate settings, both off by
@@ -63,12 +69,17 @@ export function useNotificationInbox(): void {
         const session = sessions.getSessionById(sessionId)
         if (!session) continue
         const project = useProjectStore.getState().projects.find((p) => p.id === session.project_id)
+        const connection = session.connection_id
+          ? useConnectionStore.getState().connections.find((c) => c.id === session.connection_id)
+          : undefined
 
         if (inboxEnabled) {
           void notificationsApi
             .create(
               buildInboxNotification(kind, {
-                projectName: project?.name ?? 'Hive',
+                projectName:
+                  connection?.custom_name?.trim() || connection?.name || project?.name || 'Hive',
+                connectionId: session.connection_id ?? null,
                 sessionName: session.name?.trim() || 'Untitled',
                 projectId: session.project_id,
                 worktreeId: session.worktree_id,
@@ -103,7 +114,13 @@ export function useNotificationInbox(): void {
     const markVisibleRead = (): void => {
       if (!document.hasFocus()) return
       const sessionId = visibleSessionId()
-      if (sessionId) void useNotificationInboxStore.getState().markSessionRead(sessionId)
+      if (!sessionId) return
+      const session = useSessionStore.getState().getSessionById(sessionId)
+      void useNotificationInboxStore.getState().markScopeRead({
+        sessionId,
+        connectionId: session?.connection_id ?? null,
+        worktreeId: session?.worktree_id ?? null
+      })
     }
     // Everything that can change what the main pane shows, plus the inbox itself (an entry
     // loaded for the session already on screen).

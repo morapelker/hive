@@ -21,6 +21,8 @@ export interface AppNotification {
   project_id: string | null
   worktree_id: string | null
   session_id: string | null
+  /** The connection the session is in. The inbox keeps one entry per connection. */
+  connection_id: string | null
   created_at: string
   /** ISO timestamp the user read it, or null while unread. */
   read_at: string | null
@@ -34,4 +36,13 @@ export interface AppNotificationCreate {
   project_id?: string | null
   worktree_id?: string | null
   session_id?: string | null
+  /** Set for a chat in a connection: the new entry replaces the connection's older ones. */
+  connection_id?: string | null
+}
+
+/** What the user is looking at: entering it marks its unread entries read. */
+export interface NotificationReadScope {
+  sessionId?: string | null
+  connectionId?: string | null
+  worktreeId?: string | null
 }
