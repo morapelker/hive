@@ -5,6 +5,11 @@
  * a project) has no row at all. It sits above the column scroller, so it stays put while the
  * columns scroll sideways.
  *
+ * The pinned board is the board of many projects, and has a name in the middle too: that of the
+ * project the right sidebar is showing (board-sidebar-project), so that its Changes, Files and
+ * terminal say whose they are. With nothing selected there the row has no name. It has no pin
+ * button either way.
+ *
  * The left and the right part share what the name leaves, half each, so the name is centred in
  * the row and not in the room between its neighbours. Neither part goes below its own controls:
  * on a row too narrow for both halves the name moves right, and it is the first to be cut short.
@@ -21,6 +26,7 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { Pin } from 'lucide-react'
 import { BoardPinButton } from './BoardPinButton'
 import { useBoardPinProject } from './board-pin-project'
+import { useSidebarProjectName } from './board-sidebar-project'
 
 const ROW_TAB_STOPS = 'button:not([disabled]), [tabindex="0"]'
 
@@ -64,6 +70,19 @@ function useTabEntersRow(rowRef: RefObject<HTMLDivElement | null>, enabled: bool
   }, [rowRef, enabled])
 }
 
+/** The name in the middle of the row: one line, cut short, whole on a hover. */
+function BoardProjectName({ name }: { name: string }) {
+  return (
+    <h2
+      data-testid="board-project-name"
+      title={name}
+      className="min-w-0 truncate px-2 text-sm font-medium text-muted-foreground"
+    >
+      {name}
+    </h2>
+  )
+}
+
 interface BoardTopRowProps {
   projectId?: string
   connectionId?: string
@@ -79,6 +98,7 @@ export function BoardTopRow({
   pinnedProjectCount = 0
 }: BoardTopRowProps) {
   const pinProject = useBoardPinProject({ projectId, connectionId, isPinnedMode })
+  const sidebarProjectName = useSidebarProjectName(Boolean(isPinnedMode))
   const hasRow = Boolean(isPinnedMode) || pinProject !== null
   const rowRef = useRef<HTMLDivElement>(null)
   useTabEntersRow(rowRef, hasRow)
@@ -100,19 +120,21 @@ export function BoardTopRow({
           </div>
         )}
       </div>
-      {pinProject && (
+      {pinProject ? (
         <>
-          <h2
-            data-testid="board-project-name"
-            title={pinProject.name}
-            className="min-w-0 truncate px-2 text-sm font-medium text-muted-foreground"
-          >
-            {pinProject.name}
-          </h2>
+          <BoardProjectName name={pinProject.name} />
           <div data-testid="board-row-end" className="flex flex-1 basis-0 justify-end">
             <BoardPinButton project={pinProject} />
           </div>
         </>
+      ) : (
+        sidebarProjectName !== null && (
+          <>
+            <BoardProjectName name={sidebarProjectName} />
+            {/* Nothing ends this row: the empty half is what keeps the name in the middle */}
+            <div data-testid="board-row-end" className="flex-1 basis-0" />
+          </>
+        )
       )}
     </div>
   )
