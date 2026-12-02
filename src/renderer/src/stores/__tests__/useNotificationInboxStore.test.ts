@@ -182,8 +182,9 @@ describe('useNotificationInboxStore', () => {
     await useNotificationInboxStore.getState().removeForSession('b')
     expect(useNotificationInboxStore.getState().items.map((i) => i.id)).toEqual(['a'])
     expect(api.deleteForSession).toHaveBeenCalledWith('b')
+    // Nothing loaded for it (the inbox may still be loading): the server is asked anyway.
     await useNotificationInboxStore.getState().removeForSession('none')
-    expect(api.deleteForSession).toHaveBeenCalledTimes(1)
+    expect(api.deleteForSession).toHaveBeenCalledWith('none')
   })
 
   it('sends one request when marking a session read fails, and keeps the entries read', async () => {

@@ -966,7 +966,10 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     const db = this.getDb()
     db.exec(NOTIFICATIONS_TABLES_SQL)
     // The connection an entry is about: a connection keeps one entry, not one per chat.
-    if (this.safeAddColumn('notifications', 'connection_id', 'TEXT DEFAULT NULL')) {
+    // One transaction: an upgrade cut short rolls back whole and runs again on the next start,
+    // instead of leaving the column without its backfill.
+    db.transaction(() => {
+      if (!this.safeAddColumn('notifications', 'connection_id', 'TEXT DEFAULT NULL')) return
       // Entries written before the column existed: take the connection from their session,
       // then keep only the newest entry of each connection.
       db.exec(`
@@ -984,7 +987,7 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
              ) WHERE rank = 1
            );
       `)
-    }
+    })()
     db.exec(
       'CREATE INDEX IF NOT EXISTS idx_notifications_connection ON notifications(connection_id)'
     )

@@ -133,9 +133,12 @@ export const useNotificationInboxStore = create<NotificationInboxState>()((set, 
 
   removeForSession: async (sessionId) => {
     const previous = get().items
-    if (!previous.some((item) => item.session_id === sessionId)) return
-    set({ items: previous.filter((item) => item.session_id !== sessionId) })
-    // No rollback: the entries come back from the server on the next load if this failed.
+    if (previous.some((item) => item.session_id === sessionId)) {
+      set({ items: previous.filter((item) => item.session_id !== sessionId) })
+    }
+    // Always ask the server, even with nothing on screen: the inbox may not have loaded yet.
+    // It announces a change only when it deleted something. No rollback: the entries come back
+    // on the next load if this failed.
     await notificationsApi.deleteForSession(sessionId).catch(() => {})
   },
 

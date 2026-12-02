@@ -67,16 +67,20 @@ const scopeParamsSchema = z
   })
   .strict() satisfies z.ZodType<NotificationReadScope>
 
-/** Runs `work` against the database, then tells every client the inbox changed. */
+/**
+ * Runs `work` against the database, then tells every client the inbox changed. With
+ * `changed`, only when it says the result changed something.
+ */
 const mutate = <T>(
   eventBus: EventBus | undefined,
-  work: (db: ReturnType<typeof import('../../../main/db').getDatabase>) => T
+  work: (db: ReturnType<typeof import('../../../main/db').getDatabase>) => T,
+  changed: (result: T) => boolean = () => true
 ): Effect.Effect<T, unknown, never> =>
   Effect.tryPromise({
     try: async () => {
       const { getDatabase } = await import('../../../main/db')
       const result = work(getDatabase())
-      if (eventBus) {
+      if (eventBus && changed(result)) {
         void Effect.runPromise(
           eventBus.publish({ channel: NOTIFICATIONS_CHANGED_CHANNEL, payload: {} })
         )
@@ -118,8 +122,14 @@ export const makeLiveNotificationsRpcService = (eventBus?: EventBus): Notificati
   markSessionRead: (sessionId) =>
     mutate(eventBus, (db) => db.markSessionNotificationsRead(sessionId)),
   markScopeRead: (scope) => mutate(eventBus, (db) => db.markScopeNotificationsRead(scope)),
+  // Sent on every prompt and every closed chat: stay quiet when there was nothing to delete,
+  // or each of them would make every window reload the inbox.
   deleteForSession: (sessionId) =>
-    mutate(eventBus, (db) => db.deleteSessionNotifications(sessionId)),
+    mutate(
+      eventBus,
+      (db) => db.deleteSessionNotifications(sessionId),
+      (deleted) => deleted > 0
+    ),
   delete: (id) => mutate(eventBus, (db) => db.deleteNotification(id)),
   clear: () => mutate(eventBus, (db) => db.clearNotifications())
 })

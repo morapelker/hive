@@ -60,7 +60,9 @@ export function startAutomations(deps: { db: DatabaseService; sdkManager: AgentS
           body: reason.length > 200 ? `${reason.slice(0, 200)}…` : reason,
           project_id: automation.project_id,
           worktree_id: run.worktree_id,
-          session_id: run.session_id
+          session_id: run.session_id,
+          // A run on a connection: grouped with the connection's other entries.
+          connection_id: run.connection_id ?? null
         })
         void publishDesktopBackendEvent(NOTIFICATIONS_CHANGED_CHANNEL, {})
       } catch (error) {
