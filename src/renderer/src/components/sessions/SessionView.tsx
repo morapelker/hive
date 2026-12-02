@@ -36,8 +36,10 @@ import type { Attachment, AttachmentInput } from './AttachmentPreview'
 import {
   buildMessageParts,
   buildDisplayContent,
+  buildQueuedMessageParts,
   MAX_ATTACHMENTS
 } from '@/lib/file-attachment-utils'
+import { parseUserMessageAttachments } from '@/lib/parse-user-message-attachments'
 import { TicketPickerModal } from '@/components/kanban/TicketPickerModal'
 import type { TicketAttachmentData } from '@/components/kanban/TicketPickerModal'
 import { SlashCommandPopover } from './SlashCommandPopover'
@@ -3065,7 +3067,10 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
                 // restarting the elapsed timer (userExplicitSendTimes stays).
                 markNextWorkingStatusExplicit(sessionId)
                 useWorktreeStatusStore.getState().setSessionStatus(sessionId, 'working')
-                lastSentPromptRef.current = message
+                // The text the SDK may echo back: the queued text without attachment data.
+                const sentParts = buildQueuedMessageParts(message)
+                const sentText = sentParts[sentParts.length - 1]
+                lastSentPromptRef.current = sentText?.type === 'text' ? sentText.text : ''
               },
               dispatchFollowUp: async (message) => {
                 const wtPath = transcriptSourceRef.current.worktreePath
@@ -3078,7 +3083,7 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
                   await opencodeApi.prompt(
                     wtPath,
                     opcSid,
-                    [{ type: 'text', text: message }],
+                    buildQueuedMessageParts(message),
                     getModelForRequests()
                   )
                 )
@@ -4376,7 +4381,44 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
     const mine = queued.filter((message) => !isQuestionModeNotice(message))
     if (mine.length === 0) return 0
 
-    const restored = mine.join('\n\n')
+    // Attachments queued with a message go back to the composer as attachments.
+    const restoredAttachments: Attachment[] = []
+    const texts = mine.map((message) => {
+      const parsed = parseUserMessageAttachments(message)
+      const found = [
+        ...parsed.dataAttachments.map(
+          (d): Attachment => ({ kind: 'data', id: crypto.randomUUID(), ...d })
+        ),
+        ...parsed.files.map(
+          (f): Attachment => ({
+            kind: 'path',
+            id: crypto.randomUUID(),
+            name: f.name,
+            mime: '',
+            filePath: f.path
+          })
+        ),
+        ...parsed.tickets.map(
+          (t): Attachment => ({
+            kind: 'ticket',
+            id: crypto.randomUUID(),
+            name: t.title,
+            ticketId: '',
+            title: t.title,
+            description: t.description,
+            attachments: ''
+          })
+        )
+      ]
+      if (found.length === 0) return message
+      restoredAttachments.push(...found)
+      return parsed.cleanText
+    })
+    if (restoredAttachments.length > 0) {
+      setAttachments((prev) => [...prev, ...restoredAttachments].slice(0, MAX_ATTACHMENTS))
+    }
+
+    const restored = texts.filter(Boolean).join('\n\n')
     const draft = inputValueRef.current.trim()
     const next = draft ? `${inputValueRef.current}\n\n${restored}` : restored
     setInputValue(next)
@@ -4474,7 +4516,8 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
       // e.g. for built-in commands like "Implement")
       const rawValue = overrideValue ?? fileMentions.getTextForSend(stripAtMentions)
       const trimmedValue = rawValue.trim()
-      if (!trimmedValue) return
+      // Attachments alone are a valid message (e.g. a screenshot with no text).
+      if (!trimmedValue && (overrideValue !== undefined || attachments.length === 0)) return
 
       if (trimmedValue.startsWith('/')) {
         const spaceIndex = trimmedValue.indexOf(' ')
@@ -4696,13 +4739,18 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
         hasFinalizedCurrentResponseRef.current = false
         setIsSending(true)
       } else {
+        // The queue holds strings: attachments travel inside the queued text, in the
+        // same XML a sent message uses, and are split back out when it is sent.
+        const queuedContent =
+          attachments.length > 0 ? buildDisplayContent(attachments, trimmedValue) : trimmedValue
         setQueuedMessages((prev) => [
           ...prev,
-          { id: crypto.randomUUID(), content: trimmedValue, timestamp: Date.now() }
+          { id: crypto.randomUUID(), content: queuedContent, timestamp: Date.now() }
         ])
         // Persist to the follow-up queue so the idle handler sends it
-        useSessionStore.getState().enqueueFollowUpMessage(sessionId, trimmedValue)
+        useSessionStore.getState().enqueueFollowUpMessage(sessionId, queuedContent)
         // Clear input but do NOT send — the idle handler will send when the agent finishes
+        setAttachments([])
         setInputValue('')
         inputValueRef.current = ''
         fileMentions.clearMentions()
@@ -4785,7 +4833,7 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
         // returned earlier) → optionally auto-create a kanban ticket. Detect before
         // the optimistic append; messagesRef still reflects the pre-send state, and
         // is non-empty for resumed sessions, so this only fires on a true first send.
-        if (messagesRef.current.length === 0) {
+        if (messagesRef.current.length === 0 && trimmedValue) {
           try {
             notifyKanbanAutoCreateTicket({ sessionId, rawPrompt: trimmedValue })
           } catch {
@@ -4810,7 +4858,7 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
 
         // Record prompt to history for Up/Down navigation
         const hKey = worktreeId ?? connectionId
-        if (hKey) {
+        if (hKey && trimmedValue) {
           usePromptHistoryStore.getState().addPrompt(hKey, trimmedValue)
         }
         if (worktreeId) {
@@ -6625,7 +6673,8 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
                 {/* isStopping keeps the button in place while the abort runs: stopping
                     can refill the composer with reclaimed queued text, which would
                     otherwise swap in the send button mid-stop. */}
-                {(isStreaming || isBashRunning) && (!inputValue.trim() || isStopping) ? (
+                {(isStreaming || isBashRunning) &&
+                ((!inputValue.trim() && attachments.length === 0) || isStopping) ? (
                   <Button
                     onClick={handleAbort}
                     disabled={isStopping}
@@ -6660,7 +6709,7 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
                       void handleSend()
                     }}
                     disabled={
-                      !inputValue.trim() ||
+                      (!inputValue.trim() && attachments.length === 0) ||
                       !!activePermission ||
                       isOrphanedSession ||
                       isBashRunning ||
