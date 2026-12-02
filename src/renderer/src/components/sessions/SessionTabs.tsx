@@ -683,6 +683,7 @@ export function SessionTabs(): React.JSX.Element | null {
   const boardMode = useSettingsStore((s) => s.boardMode)
 
   // Board assistant state
+  const boardAssistantEnabled = useSettingsStore((s) => s.boardAssistantEnabled)
   const boardAssistantByProject = useSessionStore((state) => state.boardAssistantByProject)
   const activeBoardAssistantProjectId = useSessionStore(
     (state) => state.activeBoardAssistantProjectId
@@ -1491,11 +1492,15 @@ export function SessionTabs(): React.JSX.Element | null {
                   <TerminalSquare className="h-4 w-4 mr-2 text-emerald-500" />
                   New Terminal
                 </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem onSelect={handleCreateBoardAssistant}>
-                  <KanbanIcon className="h-4 w-4 mr-2 text-blue-500" />
-                  New Board Assistant
-                </ContextMenuItem>
+                {boardAssistantEnabled && (
+                  <>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem onSelect={handleCreateBoardAssistant}>
+                      <KanbanIcon className="h-4 w-4 mr-2 text-blue-500" />
+                      New Board Assistant
+                    </ContextMenuItem>
+                  </>
+                )}
               </ContextMenuContent>
             </ContextMenu>
           </div>

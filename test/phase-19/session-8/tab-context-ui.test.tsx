@@ -48,19 +48,16 @@ Object.defineProperty(navigator, 'clipboard', {
   }
 })
 
-// Mock the settings store's autoStartSession
+// Mock the settings store's autoStartSession; a test sets other settings on `state`
+const settingsMock = vi.hoisted(() => ({
+  initial: { autoStartSession: false, selectedModel: null } as Record<string, unknown>,
+  state: {} as Record<string, unknown>
+}))
 vi.mock('../../../src/renderer/src/stores/useSettingsStore', () => ({
   useSettingsStore: Object.assign(
-    (selector: (s: Record<string, unknown>) => unknown) =>
-      selector({
-        autoStartSession: false,
-        selectedModel: null
-      }),
+    (selector: (s: Record<string, unknown>) => unknown) => selector(settingsMock.state),
     {
-      getState: () => ({
-        autoStartSession: false,
-        selectedModel: null
-      })
+      getState: () => settingsMock.state
     }
   )
 }))
@@ -197,6 +194,7 @@ function setupStores({
 describe('Session 8: Tab Context Menus UI', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    settingsMock.state = { ...settingsMock.initial }
     dbApiMocks.session.getActiveByWorktree.mockResolvedValue([])
     dbApiMocks.session.create.mockResolvedValue({ id: 'new', name: 'New', status: 'active' })
     dbApiMocks.session.update.mockResolvedValue({ id: 'test', status: 'completed' })
@@ -283,6 +281,27 @@ describe('Session 8: Tab Context Menus UI', () => {
 
       expect(useFileViewerStore.getState().activeFilePath).toBeNull()
       expect(useWorktreeStatusStore.getState().sessionStatuses.s1?.status).toBe('working')
+    })
+  })
+
+  describe('New session menu: the Board Assistant setting', () => {
+    test('offers no Board Assistant while the setting is off', async () => {
+      render(<SessionTabs />)
+
+      fireEvent.contextMenu(screen.getByTestId('create-session'))
+
+      expect(await screen.findByText('New Terminal')).toBeInTheDocument()
+      expect(screen.queryByText('New Board Assistant')).not.toBeInTheDocument()
+    })
+
+    test('offers New Board Assistant once the setting is on', async () => {
+      settingsMock.state = { ...settingsMock.initial, boardAssistantEnabled: true }
+      render(<SessionTabs />)
+
+      fireEvent.contextMenu(screen.getByTestId('create-session'))
+
+      expect(await screen.findByText('New Terminal')).toBeInTheDocument()
+      expect(screen.getByText('New Board Assistant')).toBeInTheDocument()
     })
   })
 

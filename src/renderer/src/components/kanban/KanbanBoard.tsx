@@ -73,6 +73,7 @@ export function KanbanBoard({ projectId, connectionId, isPinnedMode }: KanbanBoa
     return state.snapshots[key]?.status ?? 'idle'
   })
   const showMergedColumn = useSettingsStore((state) => state.showMergedColumn)
+  const boardAssistantEnabled = useSettingsStore((state) => state.boardAssistantEnabled)
   const isFavoritesPaneOpen = useFavoriteTicketsStore((state) => state.isPaneOpen)
   const boardAssistantByProject = useSessionStore((state) => state.boardAssistantByProject)
   const createBoardAssistantSession = useSessionStore((s) => s.createBoardAssistantSession)
@@ -636,36 +637,38 @@ export function KanbanBoard({ projectId, connectionId, isPinnedMode }: KanbanBoa
         )}
         {isFavoritesPaneOpen && <FavoriteTicketsPane />}
         </div>
-        <div
-          className={cn(
-            'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-end p-4',
-            // Keep the launcher clear of the favorites pane
-            isFavoritesPaneOpen && 'pr-[19.5rem]'
-          )}
-        >
-          <BoardChatLauncher
-            disabled={Boolean(isPinnedMode) || !projectId || isConnectionProjectBoard}
-            disabledReason={
-              isPinnedMode
-                ? 'Board Assistant is not available on pinned multi-project boards yet.'
-                : !projectId
-                  ? 'No project selected.'
-                  : isConnectionProjectBoard
-                    ? 'Board Assistant is not available on connection project boards yet.'
-                    : undefined
-            }
-            onClick={() => {
-              if (!projectId) return
-              const existing = boardAssistantByProject.get(projectId)
-              if (existing) {
-                focusBoardAssistantSession(projectId)
-              } else {
-                void createBoardAssistantSession(projectId)
+        {boardAssistantEnabled && (
+          <div
+            className={cn(
+              'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-end p-4',
+              // Keep the launcher clear of the favorites pane
+              isFavoritesPaneOpen && 'pr-[19.5rem]'
+            )}
+          >
+            <BoardChatLauncher
+              disabled={Boolean(isPinnedMode) || !projectId || isConnectionProjectBoard}
+              disabledReason={
+                isPinnedMode
+                  ? 'Board Assistant is not available on pinned multi-project boards yet.'
+                  : !projectId
+                    ? 'No project selected.'
+                    : isConnectionProjectBoard
+                      ? 'Board Assistant is not available on connection project boards yet.'
+                      : undefined
               }
-            }}
-            status={boardChatStatus}
-          />
-        </div>
+              onClick={() => {
+                if (!projectId) return
+                const existing = boardAssistantByProject.get(projectId)
+                if (existing) {
+                  focusBoardAssistantSession(projectId)
+                } else {
+                  void createBoardAssistantSession(projectId)
+                }
+              }}
+              status={boardChatStatus}
+            />
+          </div>
+        )}
       </div>
     </LayoutGroup>
   )

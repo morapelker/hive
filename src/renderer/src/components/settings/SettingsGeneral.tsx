@@ -133,6 +133,7 @@ export function SettingsGeneral(): React.JSX.Element {
     nestDocumentRunTickets,
     sortNeedsAnswerFirst,
     cleanFinishedTicketWorktrees,
+    boardAssistantEnabled,
     vimModeEnabled,
     ticketAutocompleteEnabled,
     keepAwakeEnabled,
@@ -624,6 +625,35 @@ export function SettingsGeneral(): React.JSX.Element {
             className={cn(
               'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
               cleanFinishedTicketWorktrees ? 'translate-x-4' : 'translate-x-0'
+            )}
+          />
+        </button>
+      </div>
+
+      {/* Board Assistant */}
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <label className="text-sm font-medium">Board Assistant</label>
+          <p className="text-xs text-muted-foreground">
+            Show the Board Assistant button in the corner of a project&apos;s board, and
+            &quot;New Board Assistant&quot; in the new-session menu. It opens a chat that drafts
+            tickets for the board from what you ask.
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-checked={boardAssistantEnabled}
+          onClick={() => updateSetting('boardAssistantEnabled', !boardAssistantEnabled)}
+          className={cn(
+            'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
+            boardAssistantEnabled ? 'bg-primary' : 'bg-muted'
+          )}
+          data-testid="board-assistant-enabled-toggle"
+        >
+          <span
+            className={cn(
+              'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
+              boardAssistantEnabled ? 'translate-x-4' : 'translate-x-0'
             )}
           />
         </button>

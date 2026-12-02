@@ -200,6 +200,12 @@ export interface AppSettings {
    * does not track (dependencies, build output; env files stay). Once per ticket.
    */
   cleanFinishedTicketWorktrees: boolean
+  /**
+   * The Board Assistant: its launcher in the board's corner and "New Board Assistant" in the
+   * tab strip's menu. Off, neither is offered; an assistant tab that is already open stays
+   * until it is closed.
+   */
+  boardAssistantEnabled: boolean
 
   // Editor
   defaultEditor: EditorOption
@@ -410,6 +416,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   nestDocumentRunTickets: false,
   sortNeedsAnswerFirst: true,
   cleanFinishedTicketWorktrees: true,
+  boardAssistantEnabled: false,
   defaultEditor: 'vscode',
   customEditorCommand: '',
   defaultTerminal: 'terminal',
@@ -671,6 +678,7 @@ function extractSettings(state: SettingsState): AppSettings {
     nestDocumentRunTickets: state.nestDocumentRunTickets,
     sortNeedsAnswerFirst: state.sortNeedsAnswerFirst,
     cleanFinishedTicketWorktrees: state.cleanFinishedTicketWorktrees,
+    boardAssistantEnabled: state.boardAssistantEnabled,
     defaultEditor: state.defaultEditor,
     customEditorCommand: state.customEditorCommand,
     defaultTerminal: state.defaultTerminal,
@@ -1111,6 +1119,7 @@ export const useSettingsStore = create<SettingsState>()(
         nestDocumentRunTickets: state.nestDocumentRunTickets,
         sortNeedsAnswerFirst: state.sortNeedsAnswerFirst,
         cleanFinishedTicketWorktrees: state.cleanFinishedTicketWorktrees,
+        boardAssistantEnabled: state.boardAssistantEnabled,
         defaultEditor: state.defaultEditor,
         customEditorCommand: state.customEditorCommand,
         defaultTerminal: state.defaultTerminal,
