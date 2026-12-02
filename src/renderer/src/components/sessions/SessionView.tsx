@@ -832,6 +832,8 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
   // Check if this is an orphaned (read-only) session
   const isOrphanedSession = useSessionStore((state) => state.orphanedSessions.has(sessionId))
   const sessionAgentSdk = sessionRecord?.agent_sdk ?? 'opencode'
+  // Codex sends only a message's text, so an attachment cannot be sent on its own there.
+  const canSendAttachmentsOnly = sessionAgentSdk !== 'codex'
   // Steer capability: available when backend supports it AND a turn is actively streaming
   // Falls back to checking sessionAgentSdk when capabilities haven't loaded yet (race condition)
   const canSteer =
@@ -4414,8 +4416,10 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
       restoredAttachments.push(...found)
       return parsed.cleanText
     })
+    // All of them, even past MAX_ATTACHMENTS: that limit is for adding files, and
+    // dropping the overflow here would lose attachments the user already queued.
     if (restoredAttachments.length > 0) {
-      setAttachments((prev) => [...prev, ...restoredAttachments].slice(0, MAX_ATTACHMENTS))
+      setAttachments((prev) => [...prev, ...restoredAttachments])
     }
 
     const restored = texts.filter(Boolean).join('\n\n')
@@ -4517,7 +4521,11 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
       const rawValue = overrideValue ?? fileMentions.getTextForSend(stripAtMentions)
       const trimmedValue = rawValue.trim()
       // Attachments alone are a valid message (e.g. a screenshot with no text).
-      if (!trimmedValue && (overrideValue !== undefined || attachments.length === 0)) return
+      if (
+        !trimmedValue &&
+        (overrideValue !== undefined || attachments.length === 0 || !canSendAttachmentsOnly)
+      )
+        return
 
       if (trimmedValue.startsWith('/')) {
         const spaceIndex = trimmedValue.indexOf(' ')
@@ -5061,6 +5069,7 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
       connectionId,
       opencodeSessionId,
       attachments,
+      canSendAttachmentsOnly,
       allSlashCommands,
       sessionCapabilities,
       revertMessageID,
@@ -6674,7 +6683,8 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
                     can refill the composer with reclaimed queued text, which would
                     otherwise swap in the send button mid-stop. */}
                 {(isStreaming || isBashRunning) &&
-                ((!inputValue.trim() && attachments.length === 0) || isStopping) ? (
+                ((!inputValue.trim() && (attachments.length === 0 || !canSendAttachmentsOnly)) ||
+                  isStopping) ? (
                   <Button
                     onClick={handleAbort}
                     disabled={isStopping}
@@ -6709,7 +6719,8 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
                       void handleSend()
                     }}
                     disabled={
-                      (!inputValue.trim() && attachments.length === 0) ||
+                      (!inputValue.trim() &&
+                        (attachments.length === 0 || !canSendAttachmentsOnly)) ||
                       !!activePermission ||
                       isOrphanedSession ||
                       isBashRunning ||
