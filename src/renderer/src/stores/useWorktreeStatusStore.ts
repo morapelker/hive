@@ -98,11 +98,13 @@ interface WorktreeStatusState {
   // sessionId → API-error classification from the session's last turn
   // (claude-cli StopFailure). Kept separate from sessionStatuses so the
   // error mark on the linked kanban ticket survives unread-clearing, status
-  // dedup, and failed-relaunch rollbacks; cleared only when a new turn
-  // verifiably starts (claude-cli: working/planning with UserPromptSubmit
-  // hook evidence or a plan-followup; SDK sessions: a busy status event via
-  // clearSessionApiError), and a fresh launch re-keys current_session_id so
-  // stale entries are never rendered.
+  // dedup, and failed-relaunch rollbacks. Nothing in this store drops it on
+  // a status write: an optimistic pre-send 'working' is no proof that the
+  // session runs. Whoever hears the agent itself say it is at work again
+  // calls clearSessionApiError (CLI sessions: a working/planning publish, in
+  // useClaudeCliStatusListener; SDK sessions: a busy status event, in
+  // useOpenCodeGlobalListener), and a fresh launch re-keys
+  // current_session_id so stale entries are never rendered.
   sessionApiErrors: Record<string, string>
   // sessionId → launch stall of a freshly spawned claude-cli session: the CLI
   // is sitting on its folder-trust dialog, or no SessionStart hook arrived in
@@ -222,22 +224,11 @@ export const useWorktreeStatusStore = create<WorktreeStatusState>((set, get) => 
         next.sessionStatuses = withoutSessions(state.sessionStatuses, [sessionId])
       }
 
-      // The session's API-error mark clears only when a new turn actually
-      // starts: a working/planning publish carrying UserPromptSubmit hook
-      // evidence (or the transcript watcher's plan-followup reason). The
-      // modal's optimistic pre-send 'working' writes and their failure
-      // rollbacks (clearSessionStatus) leave it intact — a relaunch that
-      // never reached claude must not strip the mark. Launching a fresh
-      // session re-keys the ticket's current_session_id instead.
-      if (
-        state.sessionApiErrors[sessionId] !== undefined &&
-        (status === 'working' || status === 'planning') &&
-        (metadata?.hookEventName === 'UserPromptSubmit' ||
-          metadata?.reason === 'claude_cli_plan_followup')
-      ) {
-        const { [sessionId]: _dropped, ...rest } = state.sessionApiErrors
-        next.sessionApiErrors = rest
-      }
+      // sessionApiErrors is deliberately left alone here: the modal's
+      // optimistic pre-send 'working' writes and their failure rollbacks
+      // (clearSessionStatus) go through this store too, and a relaunch that
+      // never reached the agent must not strip the mark. The listeners that
+      // hear the agent itself report work call clearSessionApiError.
 
       // Auto-clear review session when its session completes or is cleared
       if (status === 'completed' || status === null) {

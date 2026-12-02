@@ -378,7 +378,7 @@ describe('sessionApiErrors — error mark lifecycle', () => {
     useWorktreeStatusStore.setState({ sessionApiErrors: {} })
   })
 
-  it('keeps the error through completed/unread statuses, clears on a hook-evidenced relaunch', () => {
+  it('keeps the error through completed/unread statuses, until it is cleared', () => {
     const store = useWorktreeStatusStore.getState()
     store.setSessionApiError(SESSION_ID, 'server_error')
     store.setSessionStatus(SESSION_ID, 'completed', { apiError: 'server_error' })
@@ -387,15 +387,24 @@ describe('sessionApiErrors — error mark lifecycle', () => {
     store.setSessionStatus(SESSION_ID, 'unread')
     expect(useWorktreeStatusStore.getState().sessionApiErrors[SESSION_ID]).toBe('server_error')
 
-    store.setSessionStatus(SESSION_ID, 'working', { hookEventName: 'UserPromptSubmit' })
+    // What the listeners call once the agent itself reports work (see
+    // useClaudeCliStatusListener / useOpenCodeGlobalListener).
+    store.clearSessionApiError(SESSION_ID)
     expect(useWorktreeStatusStore.getState().sessionApiErrors[SESSION_ID]).toBeUndefined()
   })
 
-  it('clears on a planning relaunch detected as a plan followup', () => {
+  it('clearSessionApiError leaves the other sessions marks and the state identity alone', () => {
     const store = useWorktreeStatusStore.getState()
     store.setSessionApiError(SESSION_ID, 'rate_limit')
-    store.setSessionStatus(SESSION_ID, 'planning', { reason: 'claude_cli_plan_followup' })
-    expect(useWorktreeStatusStore.getState().sessionApiErrors[SESSION_ID]).toBeUndefined()
+    store.setSessionApiError('other-session', 'overloaded')
+
+    store.clearSessionApiError(SESSION_ID)
+    const cleared = useWorktreeStatusStore.getState().sessionApiErrors
+    expect(cleared).toEqual({ 'other-session': 'overloaded' })
+
+    // Nothing to clear: no new record, so no subscriber re-renders.
+    store.clearSessionApiError(SESSION_ID)
+    expect(useWorktreeStatusStore.getState().sessionApiErrors).toBe(cleared)
   })
 
   it('survives an optimistic pre-send working write (no hook evidence yet)', () => {

@@ -134,6 +134,18 @@ export function useClaudeCliStatusListener(): void {
       const currentStatus = worktreeStatus.sessionStatuses[sessionId]?.status
       const currentMode = sessionStore.modeBySession.get(sessionId)
 
+      // The CLI itself reports the session at work again, so the error its last
+      // turn died of is behind it: drop the mark the linked ticket renders.
+      // Any such publish counts, not only a UserPromptSubmit one — a turn also
+      // resumes from a prompt queued before the failure, a background task's
+      // wake-up or a subagent that kept running (their first publish is a tool
+      // hook, and main's status dedup swallows the same-status prompt hook that
+      // follows), and codex's title-derived 'working' carries no hook at all.
+      // Done before every branch below, so none of their early returns skips it.
+      if (status === 'working' || status === 'planning') {
+        worktreeStatus.clearSessionApiError(sessionId)
+      }
+
       // Background subagents auto-resume the main agent via a UserPromptSubmit
       // whose prompt is a <task-notification>; the hook server stamps those
       // publishes with taskNotification: true. To the state machine below this
@@ -255,7 +267,8 @@ export function useClaudeCliStatusListener(): void {
     // status pipeline above already flips the session to 'completed'; this is
     // the user-facing alert with the structured classification, plus the
     // per-session error mark the linked kanban ticket renders (red border +
-    // Error badge) until the session is relaunched.
+    // Error badge) until the session is at work again (see the status
+    // subscription above).
     const unsubscribeApiError = terminalApi.onClaudeCliApiError(
       ({ sessionId, error, errorDetails, lastAssistantMessage }) => {
         useWorktreeStatusStore.getState().setSessionApiError(sessionId, error)

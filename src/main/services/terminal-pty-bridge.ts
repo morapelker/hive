@@ -222,6 +222,10 @@ function armCodexTurnWatcher(
         kind: end.kind,
         hasError: !!end.error
       })
+      // As for a Stop hook: a title-derived 'working' still pending belongs to the
+      // turn that just ended, and must not undo this 'completed' (nor, when the
+      // turn failed, read as the session going back to work and drop its error).
+      cancelCodexWorkingFallback(sessionId)
       clearClaudeCliInteractions(sessionId)
       clearClaudeCliSubagentTracking(sessionId)
       if (end.error) {

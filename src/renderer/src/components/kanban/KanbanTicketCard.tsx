@@ -775,8 +775,9 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
   )
 
   // ── API-error classification from the linked session's last turn ──
-  // Cleared by the store when the session is relaunched; a fresh launch
-  // rewrites current_session_id, which re-keys this selector.
+  // Cleared once the session itself reports work again (the status listeners
+  // call clearSessionApiError); a fresh launch rewrites current_session_id,
+  // which re-keys this selector.
   const sessionApiError = useWorktreeStatusStore(
     useCallback(
       (state) => {

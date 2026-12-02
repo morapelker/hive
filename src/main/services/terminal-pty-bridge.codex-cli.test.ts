@@ -709,4 +709,41 @@ describe('Codex CLI turn end', () => {
     await vi.advanceTimersByTimeAsync(5_000)
     expect(mocks.publishClaudeCliStatus).not.toHaveBeenCalled()
   })
+
+  it('does not re-publish working from a spinner title once the rollout completed a failed turn', async () => {
+    setupDb(makeSession({ claude_session_id: THREAD }))
+    await createClaudeCliTerminal('codex-session-1', {})
+    mocks.publishClaudeCliStatus.mockClear()
+    mocks.getLastClaudeCliStatus.mockReturnValue('completed')
+    emitPty(title(`Working | ${THREAD} ⠋`))
+    mocks.getLastClaudeCliStatus.mockReturnValue('working')
+    for (const subscriber of codexMocks.hookSubscribers) {
+      subscriber({
+        cli: 'codex',
+        sessionId: 'codex-session-1',
+        hook: {
+          hook_event_name: 'UserPromptSubmit',
+          prompt: 'go',
+          transcript_path: '/rollout.jsonl',
+          turn_id: 'turn-1'
+        }
+      })
+    }
+    // The turn fails at once: no Stop hook, the rollout records the error while the
+    // title's grace period is still running.
+    codexMocks.turnWatchers[0].onEnd({
+      kind: 'complete',
+      turnId: 'turn-1',
+      error: 'unexpected status 404 Not Found',
+      lastAgentMessage: null
+    })
+    mocks.getLastClaudeCliStatus.mockReturnValue('completed')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(mocks.publishClaudeCliStatus).toHaveBeenCalledTimes(1)
+    expect(mocks.publishClaudeCliStatus).toHaveBeenCalledWith({
+      sessionId: 'codex-session-1',
+      status: 'completed',
+      metadata: { reason: 'codex_turn_ended', apiError: 'codex_turn_failed' }
+    })
+  })
 })
