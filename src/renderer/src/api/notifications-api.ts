@@ -24,6 +24,8 @@ export const notificationsApi = {
     getRendererRpcClient().request<number>('notifications.markSessionRead', { sessionId }),
   markScopeRead: async (scope: NotificationReadScope): Promise<number> =>
     getRendererRpcClient().request<number>('notifications.markScopeRead', scope),
+  deleteForSession: async (sessionId: string): Promise<number> =>
+    getRendererRpcClient().request<number>('notifications.deleteForSession', { sessionId }),
   delete: async (id: string): Promise<boolean> =>
     getRendererRpcClient().request<boolean>('notifications.delete', { id }),
   clear: async (): Promise<number> =>

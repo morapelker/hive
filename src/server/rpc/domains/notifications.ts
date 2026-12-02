@@ -4,7 +4,8 @@ import type { AppNotification, AppNotificationCreate } from '../../../main/db'
 import type { NotificationReadScope } from '../../../shared/notification-inbox'
 import {
   NOTIFICATIONS_CHANGED_CHANNEL,
-  READ_NOTIFICATION_TTL_MS
+  READ_NOTIFICATION_TTL_MS,
+  UNREAD_COMPLETED_TTL_MS
 } from '../../../shared/notification-inbox'
 import type { EventBus } from '../../events/event-bus'
 import type { RpcHandler } from '../router'
@@ -20,6 +21,7 @@ export interface NotificationsRpcService {
   readonly markAllRead: () => Effect.Effect<number, unknown, never>
   readonly markSessionRead: (sessionId: string) => Effect.Effect<number, unknown, never>
   readonly markScopeRead: (scope: NotificationReadScope) => Effect.Effect<number, unknown, never>
+  readonly deleteForSession: (sessionId: string) => Effect.Effect<number, unknown, never>
   readonly delete: (id: string) => Effect.Effect<boolean, unknown, never>
   readonly clear: () => Effect.Effect<number, unknown, never>
 }
@@ -90,10 +92,14 @@ export const makeLiveNotificationsRpcService = (eventBus?: EventBus): Notificati
       try: async () => {
         const { getDatabase } = await import('../../../main/db')
         const db = getDatabase()
-        // Read entries expire an hour after they were read; drop them before listing.
-        db.deleteNotificationsReadBefore(
-          new Date(Date.now() - READ_NOTIFICATION_TTL_MS).toISOString()
+        const now = Date.now()
+        // Read entries expire an hour after they were read, unread "completed" ones a day after
+        // they were made, and entries about a deleted or archived target right away.
+        db.deleteNotificationsReadBefore(new Date(now - READ_NOTIFICATION_TTL_MS).toISOString())
+        db.deleteUnreadCompletedNotificationsBefore(
+          new Date(now - UNREAD_COMPLETED_TTL_MS).toISOString()
         )
+        db.pruneOrphanedNotifications()
         return db.listNotifications(limit)
       },
       catch: (cause) => cause
@@ -112,6 +118,8 @@ export const makeLiveNotificationsRpcService = (eventBus?: EventBus): Notificati
   markSessionRead: (sessionId) =>
     mutate(eventBus, (db) => db.markSessionNotificationsRead(sessionId)),
   markScopeRead: (scope) => mutate(eventBus, (db) => db.markScopeNotificationsRead(scope)),
+  deleteForSession: (sessionId) =>
+    mutate(eventBus, (db) => db.deleteSessionNotifications(sessionId)),
   delete: (id) => mutate(eventBus, (db) => db.deleteNotification(id)),
   clear: () => mutate(eventBus, (db) => db.clearNotifications())
 })
@@ -195,6 +203,17 @@ export const makeNotificationsRpcHandlers = (
             catch: (cause) => cause
           })
           return yield* service.markScopeRead(scope)
+        })
+    ],
+    [
+      'notifications.deleteForSession',
+      (params) =>
+        Effect.gen(function* () {
+          const { sessionId } = yield* Effect.try({
+            try: () => sessionParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          return yield* service.deleteForSession(sessionId)
         })
     ],
     [

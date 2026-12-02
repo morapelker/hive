@@ -5904,6 +5904,44 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       .run(new Date().toISOString(), ...params).changes
   }
 
+  /** Delete every entry about one session (the user sent it a new prompt). */
+  deleteSessionNotifications(sessionId: string): number {
+    return this.getDb().prepare('DELETE FROM notifications WHERE session_id = ?').run(sessionId)
+      .changes
+  }
+
+  /** Delete unread "completed" entries created before `cutoff` (ISO timestamp). */
+  deleteUnreadCompletedNotificationsBefore(cutoff: string): number {
+    return this.getDb()
+      .prepare(
+        `DELETE FROM notifications
+          WHERE kind = 'session_completed' AND read_at IS NULL AND created_at < ?`
+      )
+      .run(cutoff).changes
+  }
+
+  /**
+   * Delete entries about something that is gone: a deleted session, project or connection, or
+   * a deleted or archived worktree. Opening them would lead nowhere.
+   */
+  pruneOrphanedNotifications(): number {
+    return this.getDb()
+      .prepare(
+        `DELETE FROM notifications
+          WHERE (session_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = notifications.session_id))
+             OR (worktree_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM worktrees w
+                                  WHERE w.id = notifications.worktree_id
+                                    AND w.status IS NOT 'archived'))
+             OR (connection_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.id = notifications.connection_id))
+             OR (project_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = notifications.project_id))`
+      )
+      .run().changes
+  }
+
   /** Delete entries read before `cutoff` (ISO timestamp). Unread entries are kept. */
   deleteNotificationsReadBefore(cutoff: string): number {
     return this.getDb()

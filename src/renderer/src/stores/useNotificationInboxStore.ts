@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { notificationsApi } from '@/api/notifications-api'
 import {
   READ_NOTIFICATION_TTL_MS,
+  UNREAD_COMPLETED_TTL_MS,
   type AppNotification,
   type NotificationReadScope
 } from '@shared/notification-inbox'
@@ -26,7 +27,12 @@ interface NotificationInboxState {
    * it). No request when there is none.
    */
   markScopeRead: (scope: NotificationReadScope) => Promise<void>
-  /** Drop entries read more than READ_NOTIFICATION_TTL_MS ago (the server deletes them too). */
+  /** Delete every entry about this session (the user sent it a new prompt). */
+  removeForSession: (sessionId: string) => Promise<void>
+  /**
+   * Drop entries read more than READ_NOTIFICATION_TTL_MS ago and unread "completed" entries
+   * older than UNREAD_COMPLETED_TTL_MS (the server deletes them too).
+   */
   dropExpired: (now?: number) => void
   remove: (id: string) => Promise<void>
   clear: () => Promise<void>
@@ -116,10 +122,21 @@ export const useNotificationInboxStore = create<NotificationInboxState>()((set, 
 
   dropExpired: (now = Date.now()) => {
     const items = get().items
-    const kept = items.filter(
-      (item) => item.read_at === null || now - Date.parse(item.read_at) < READ_NOTIFICATION_TTL_MS
+    const kept = items.filter((item) =>
+      item.read_at === null
+        ? item.kind !== 'session_completed' ||
+          now - Date.parse(item.created_at) < UNREAD_COMPLETED_TTL_MS
+        : now - Date.parse(item.read_at) < READ_NOTIFICATION_TTL_MS
     )
     if (kept.length !== items.length) set({ items: kept })
+  },
+
+  removeForSession: async (sessionId) => {
+    const previous = get().items
+    if (!previous.some((item) => item.session_id === sessionId)) return
+    set({ items: previous.filter((item) => item.session_id !== sessionId) })
+    // No rollback: the entries come back from the server on the next load if this failed.
+    await notificationsApi.deleteForSession(sessionId).catch(() => {})
   },
 
   remove: async (id) => {

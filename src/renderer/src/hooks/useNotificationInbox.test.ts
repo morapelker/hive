@@ -12,6 +12,8 @@ import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
 import { useNotificationInboxStore } from '@/stores/useNotificationInboxStore'
 import { useKanbanStore } from '@/stores/useKanbanStore'
 import { useConnectionStore } from '@/stores/useConnectionStore'
+import { useWorktreeStore } from '@/stores/useWorktreeStore'
+import { emitSessionClosed } from '@/lib/session-close-events'
 
 vi.mock('@/lib/notification-sounds', () => ({
   playNotificationSound: vi.fn(),
@@ -166,6 +168,69 @@ describe('useNotificationInbox', () => {
       })
     } finally {
       useConnectionStore.setState({ connections } as never)
+    }
+  })
+
+  it('deletes the entries of a session the user sends a new prompt to', () => {
+    useSettingsStore.setState({ showNotificationsInbox: true })
+    const removeForSession = vi
+      .spyOn(useNotificationInboxStore.getState(), 'removeForSession')
+      .mockResolvedValue()
+    renderHook(() => useNotificationInbox())
+    // A UserPromptSubmit hook event is what a prompt typed into the chat reports.
+    act(() =>
+      useWorktreeStatusStore
+        .getState()
+        .setSessionStatus('s1', 'working', { hookEventName: 'UserPromptSubmit' })
+    )
+    expect(removeForSession).toHaveBeenCalledWith('s1')
+  })
+
+  it('keeps the entries when an agent resumes on its own', () => {
+    useSettingsStore.setState({ showNotificationsInbox: true })
+    useWorktreeStatusStore.setState({ sessionStatuses: { s1: { status: 'completed' } } } as never)
+    const removeForSession = vi
+      .spyOn(useNotificationInboxStore.getState(), 'removeForSession')
+      .mockResolvedValue()
+    renderHook(() => useNotificationInbox())
+    act(() =>
+      useWorktreeStatusStore
+        .getState()
+        .setSessionStatus('s1', 'working', { taskNotification: true })
+    )
+    expect(removeForSession).not.toHaveBeenCalled()
+  })
+
+  it('deletes the entries of a session that is closed', () => {
+    useSettingsStore.setState({ showNotificationsInbox: true })
+    const removeForSession = vi
+      .spyOn(useNotificationInboxStore.getState(), 'removeForSession')
+      .mockResolvedValue()
+    renderHook(() => useNotificationInbox())
+    emitSessionClosed('s1')
+    expect(removeForSession).toHaveBeenCalledWith('s1')
+  })
+
+  it('reloads the inbox when a worktree it may point at is archived', async () => {
+    vi.useFakeTimers()
+    const worktrees = useWorktreeStore.getState().worktreesByProject
+    try {
+      useSettingsStore.setState({ showNotificationsInbox: true })
+      useWorktreeStore.setState({
+        worktreesByProject: new Map([['p1', [{ id: 'w1' }]]])
+      } as never)
+      const load = vi.mocked(useNotificationInboxStore.getState().load)
+      renderHook(() => useNotificationInbox())
+      load.mockClear()
+      act(() => useWorktreeStore.setState({ worktreesByProject: new Map([['p1', []]]) } as never))
+      expect(load).not.toHaveBeenCalled()
+      await act(async () => {
+        vi.advanceTimersByTime(600)
+      })
+      expect(load).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      useWorktreeStore.setState({ worktreesByProject: worktrees })
     }
   })
 

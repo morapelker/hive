@@ -92,6 +92,74 @@ describeIf('notification inbox (database)', () => {
     expect(db.listNotifications().find((r) => r.read_at === null)?.session_id).toBe('elsewhere')
   })
 
+  it('deletes the entries of one session (the user replied to it)', () => {
+    const db = openDb()
+    db.createNotification(entry({ session: 's1', worktree: 'w1' }))
+    db.createNotification(entry({ session: 's1', connection: 'c1' }))
+    db.createNotification(entry({ session: 's2', worktree: 'w1' }))
+    expect(db.deleteSessionNotifications('s1')).toBe(2)
+    expect(db.listNotifications().map((r) => r.session_id)).toEqual(['s2'])
+  })
+
+  it('drops unread "completed" entries past the cutoff, nothing else', () => {
+    const db = openDb()
+    const sql = raw(db)
+    db.createNotification(entry({ session: 'old-done' }))
+    db.createNotification({ ...entry({ session: 'old-question' }), kind: 'question' })
+    const oldRead = db.createNotification(entry({ session: 'old-read' }))
+    db.setNotificationRead(oldRead.id, true)
+    sql.exec("UPDATE notifications SET created_at = '2026-01-01T00:00:00.000Z'")
+    db.createNotification(entry({ session: 'new-done' }))
+
+    expect(db.deleteUnreadCompletedNotificationsBefore('2026-06-01T00:00:00.000Z')).toBe(1)
+    expect(
+      db
+        .listNotifications()
+        .map((r) => r.session_id)
+        .sort()
+    ).toEqual(['new-done', 'old-question', 'old-read'])
+  })
+
+  it('drops entries about a deleted session, project or connection, or an archived worktree', () => {
+    const db = openDb()
+    const project = db.createProject({ name: 'repo', path: '/tmp/notifications-repo' })
+    const live = db.createWorktree({
+      project_id: project.id,
+      name: 'live',
+      branch_name: 'live',
+      path: '/tmp/notifications-repo-live'
+    })
+    const archived = db.createWorktree({
+      project_id: project.id,
+      name: 'old',
+      branch_name: 'old',
+      path: '/tmp/notifications-repo-old'
+    })
+    db.archiveWorktree(archived.id)
+    const session = db.createSession({
+      worktree_id: live.id,
+      project_id: project.id,
+      name: 'chat'
+    })
+    const keep = (over: Parameters<typeof entry>[0]) => ({
+      ...entry(over),
+      project_id: project.id
+    })
+
+    db.createNotification(keep({ session: session.id, worktree: live.id }))
+    db.createNotification(keep({ session: 'deleted-session', worktree: live.id }))
+    db.createNotification({ ...keep({ worktree: archived.id }), session_id: null })
+    db.createNotification({ ...keep({ connection: 'deleted-connection' }), session_id: null })
+    db.createNotification({ ...entry({}), project_id: 'deleted-project', session_id: null })
+
+    expect(db.pruneOrphanedNotifications()).toBe(4)
+    expect(db.listNotifications().map((r) => r.session_id)).toEqual([session.id])
+
+    db.deleteSession(session.id)
+    expect(db.pruneOrphanedNotifications()).toBe(1)
+    expect(db.listNotifications()).toHaveLength(0)
+  })
+
   it('upgrades older entries: takes the connection from the session, keeps the newest', () => {
     const path = makeDbPath()
     const db = openDb(path)
