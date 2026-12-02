@@ -832,8 +832,10 @@ function LegacySessionView({ sessionId }: SessionViewProps): React.JSX.Element {
   // Check if this is an orphaned (read-only) session
   const isOrphanedSession = useSessionStore((state) => state.orphanedSessions.has(sessionId))
   const sessionAgentSdk = sessionRecord?.agent_sdk ?? 'opencode'
-  // Codex sends only a message's text, so an attachment cannot be sent on its own there.
-  const canSendAttachmentsOnly = sessionAgentSdk !== 'codex'
+  // Codex sends only a message's text. File paths and tickets travel as text, so they
+  // can be sent on their own there; images and PDFs alone would send nothing.
+  const canSendAttachmentsOnly =
+    sessionAgentSdk !== 'codex' || attachments.some((a) => a.kind !== 'data')
   // Steer capability: available when backend supports it AND a turn is actively streaming
   // Falls back to checking sessionAgentSdk when capabilities haven't loaded yet (race condition)
   const canSteer =
