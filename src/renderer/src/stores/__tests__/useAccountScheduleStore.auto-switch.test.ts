@@ -55,7 +55,12 @@ describe('useAccountScheduleStore auto-switch', () => {
     vi.setSystemTime(new Date('2026-07-16T10:00:00.000Z'))
     vi.clearAllMocks()
 
-    useAccountScheduleStore.setState({ schedules: {}, autoSwitch: {}, autoSwitchExcluded: {} })
+    useAccountScheduleStore.setState({
+      schedules: {},
+      autoSwitch: {},
+      autoSwitchExcluded: {},
+      lastAutoSwitchThresholds: {}
+    })
     resetExecutingProvidersForTests()
     useAccountStore.setState({ anthropicEmail: 'current@x.com', openaiEmail: null })
 
@@ -82,6 +87,7 @@ describe('useAccountScheduleStore auto-switch', () => {
       anthropicIsLoading: false,
       anthropicLastError: null,
       anthropicLastRetryAfter: null,
+      anthropicRateLimit: null,
       openaiUsage: null,
       openaiIsLoading: false,
       savedAccounts: { anthropic: refreshedAccounts, openai: [] },
@@ -143,6 +149,143 @@ describe('useAccountScheduleStore auto-switch', () => {
 
     store.disableAutoSwitch('anthropic')
     expect(useAccountScheduleStore.getState().autoSwitch.anthropic).toBeUndefined()
+  })
+
+  it('splits the thresholds when a weekly one is given, and merges them when it is not', () => {
+    const store = useAccountScheduleStore.getState()
+    store.setAutoSwitch('anthropic', 90, 97)
+    expect(useAccountScheduleStore.getState().autoSwitch.anthropic).toMatchObject({
+      thresholdPercent: 90,
+      weeklyThresholdPercent: 97
+    })
+
+    // Both are clamped like the single threshold.
+    store.setAutoSwitch('anthropic', 300, -5)
+    expect(useAccountScheduleStore.getState().autoSwitch.anthropic).toMatchObject({
+      thresholdPercent: 100,
+      weeklyThresholdPercent: 1
+    })
+
+    store.setAutoSwitch('anthropic', 95)
+    const merged = useAccountScheduleStore.getState().autoSwitch.anthropic
+    expect(merged?.thresholdPercent).toBe(95)
+    expect(merged?.weeklyThresholdPercent).toBeUndefined()
+  })
+
+  it('remembers the last thresholds per provider across disabling auto-switch', () => {
+    const store = useAccountScheduleStore.getState()
+    store.setAutoSwitch('anthropic', 85, 97)
+    store.setAutoSwitch('openai', 95)
+    store.disableAutoSwitch('anthropic')
+    store.disableAutoSwitch('openai')
+
+    const state = useAccountScheduleStore.getState()
+    expect(state.autoSwitch).toEqual({})
+    expect(state.lastAutoSwitchThresholds).toEqual({
+      anthropic: { thresholdPercent: 85, weeklyThresholdPercent: 97 },
+      openai: { thresholdPercent: 95 }
+    })
+  })
+
+  describe('with split thresholds (5h 90% / weekly 97%)', () => {
+    const arm = (): void => useAccountScheduleStore.getState().setAutoSwitch('anthropic', 90, 97)
+
+    it('does nothing while each window is below its own threshold', async () => {
+      // 93% weekly would trip a shared 90% threshold — not the weekly 97%.
+      useUsageStore.setState({ anthropicUsage: makeUsage(85, 93) })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(refreshAllCalls()).toHaveLength(0)
+      expect(switchCalls()).toHaveLength(0)
+    })
+
+    it('switches when the 5h window reaches its threshold first', async () => {
+      useUsageStore.setState({ anthropicUsage: makeUsage(90, 40) })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(1)
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-2' })
+    })
+
+    it('switches when the weekly window reaches its threshold first', async () => {
+      useUsageStore.setState({ anthropicUsage: makeUsage(40, 97) })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(1)
+    })
+
+    it('holds a per-model (Fable) window to the weekly threshold', async () => {
+      const fable = (percent: number): UsageData => ({
+        ...makeUsage(40, 40),
+        scoped: [
+          {
+            label: 'Fable',
+            used_percent: percent,
+            resets_at: new Date(Date.now() + 3_600_000).toISOString()
+          }
+        ]
+      })
+      useUsageStore.setState({ anthropicUsage: fable(93) })
+      arm()
+      await useAccountScheduleStore.getState().checkSchedules()
+      expect(switchCalls()).toHaveLength(0)
+
+      useUsageStore.setState({ anthropicUsage: fable(97) })
+      await useAccountScheduleStore.getState().checkSchedules()
+      expect(switchCalls()).toHaveLength(1)
+    })
+
+    it('switches on a live rejected weekly window whatever the polled numbers say', async () => {
+      useUsageStore.setState({
+        anthropicUsage: makeUsage(10, 10),
+        anthropicRateLimit: {
+          sevenDay: { status: 'rejected', resetsAt: Date.now() / 1000 + 3600 },
+          updatedAt: Date.now()
+        }
+      })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(1)
+    })
+
+    it('judges candidates, and the sweep exclusions, per window', async () => {
+      // acc-2: 93% weekly — over a shared 90%, fine under the weekly 97%.
+      // acc-3: 91% 5h — over the 5h threshold, however empty its week is.
+      refreshedAccounts[1] = makeAccount('acc-2', 'best@x.com', makeUsage(10, 93))
+      refreshedAccounts[2] = makeAccount('acc-3', 'meh@x.com', makeUsage(91, 0))
+      useUsageStore.setState({ savedAccounts: { anthropic: refreshedAccounts, openai: [] } })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      const sweepParams = refreshAllCalls()[0][1] as { excludeAccountIds?: string[] }
+      expect(sweepParams.excludeAccountIds).toContain('acc-3')
+      expect(sweepParams.excludeAccountIds).not.toContain('acc-2')
+      expect(switchCalls()).toHaveLength(1)
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-2' })
+    })
+
+    it('names both thresholds when no other account is below them', async () => {
+      refreshedAccounts[1] = makeAccount('acc-2', 'best@x.com', makeUsage(95, 10))
+      refreshedAccounts[2] = makeAccount('acc-3', 'meh@x.com', makeUsage(10, 98))
+      useUsageStore.setState({ savedAccounts: { anthropic: refreshedAccounts, openai: [] } })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(0)
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('no other account below 90% 5h / 97% weekly usage')
+      )
+    })
   })
 
   it('does nothing while the active account is below the threshold', async () => {
