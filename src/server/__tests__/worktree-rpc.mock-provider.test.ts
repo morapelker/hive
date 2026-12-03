@@ -110,6 +110,49 @@ describe('worktree ops RPC mocked provider', () => {
     })
   })
 
+  it('hands the nameHint of worktreeOps.create to the provider service', async () => {
+    const create = vi.fn(() => Effect.succeed({ success: true }))
+    const service = { create } as unknown as WorktreeOpsRpcService
+    const router = makeRpcRouter({
+      eventBus: makeEventBus(),
+      worktreeOps: service
+    })
+    const params = {
+      projectId: 'project-1',
+      projectPath: '/repo',
+      projectName: 'Hive',
+      autoPull: false,
+      nameHint: 'checkout-flow'
+    }
+
+    const response = await Effect.runPromise(
+      router.handle({ id: 'worktree-create-named', method: 'worktreeOps.create', params })
+    )
+
+    expect(create).toHaveBeenCalledWith(params)
+    expect(response).toMatchObject({ id: 'worktree-create-named', ok: true })
+  })
+
+  it('refuses an empty nameHint for worktreeOps.create', async () => {
+    const create = vi.fn(() => Effect.succeed({ success: true }))
+    const service = { create } as unknown as WorktreeOpsRpcService
+    const router = makeRpcRouter({
+      eventBus: makeEventBus(),
+      worktreeOps: service
+    })
+
+    const response = await Effect.runPromise(
+      router.handle({
+        id: 'worktree-create-empty-name',
+        method: 'worktreeOps.create',
+        params: { projectId: 'project-1', projectPath: '/repo', projectName: 'Hive', nameHint: '' }
+      })
+    )
+
+    expect(create).not.toHaveBeenCalled()
+    expect(response).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } })
+  })
+
   it('validates worktreeOps.create params before calling the provider service', async () => {
     const create = vi.fn(() => Effect.succeed({ success: false }))
     const service = { create } as unknown as WorktreeOpsRpcService
