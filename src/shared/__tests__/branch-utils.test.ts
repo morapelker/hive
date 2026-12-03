@@ -41,6 +41,22 @@ describe('canonicalizeWorktreeName', () => {
     expect(canonicalizeWorktreeName('v1.')).toBe('v1')
   })
 
+  // git check-ref-format refuses a branch name that ends in ".lock".
+  it('drops a ".lock" ending, which git refuses', () => {
+    expect(canonicalizeWorktreeName('checkout.lock')).toBe('checkout')
+    expect(canonicalizeWorktreeName('Checkout.LOCK')).toBe('checkout')
+    expect(canonicalizeWorktreeName('checkout.lock.lock-')).toBe('checkout')
+    expect(canonicalizeWorktreeName('checkout.lock.')).toBe('checkout')
+  })
+
+  it('keeps "lock" where git allows it', () => {
+    expect(canonicalizeWorktreeName('lock')).toBe('lock')
+    expect(canonicalizeWorktreeName('.lock')).toBe('lock')
+    expect(canonicalizeWorktreeName('checkout-lock')).toBe('checkout-lock')
+    expect(canonicalizeWorktreeName('checkout.lockfile')).toBe('checkout.lockfile')
+    expect(canonicalizeWorktreeName('a.lock.b')).toBe('a.lock.b')
+  })
+
   it('is empty when nothing usable was typed', () => {
     expect(canonicalizeWorktreeName('')).toBe('')
     expect(canonicalizeWorktreeName(' /// ')).toBe('')

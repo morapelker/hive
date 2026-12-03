@@ -207,6 +207,10 @@ export async function createConnectionFromProjects(
   if (projects.length < 2) {
     return { ok: false, error: 'A connection needs at least 2 different projects.' }
   }
+  const worktreeName = canonicalizeWorktreeName(opts.worktreeName ?? '')
+  if (opts.worktreeName?.trim() && !worktreeName) {
+    return { ok: false, error: `"${opts.worktreeName.trim()}" cannot be used as a worktree name.` }
+  }
 
   // Dynamic import avoids a store cycle; fireSetupScript is a module-level export.
   const { useWorktreeStore, fireSetupScript } = await import('@/stores/useWorktreeStore')
@@ -219,7 +223,10 @@ export async function createConnectionFromProjects(
   // default worktrees of the `useBase` projects.
   const memberWorktreeIds: string[] = []
 
-  // Best-effort rollback of every already-created worktree (per-item try/catch).
+  // Best-effort rollback of every already-created worktree (per-item try/catch). A worktree
+  // that was given the shared name takes its branch with it: left behind, the branch would
+  // make the name look taken and every retry would be refused. Each of these branches was
+  // created by this attempt, so none that existed before is deleted.
   const rollback = async (): Promise<void> => {
     for (const { project, worktree } of created) {
       try {
@@ -228,7 +235,7 @@ export async function createConnectionFromProjects(
           worktreePath: worktree.path,
           branchName: worktree.branch_name,
           projectPath: project.path,
-          archive: false
+          archive: Boolean(worktreeName)
         })
         if (deleteResult.success) {
           useWorktreeStore.getState().removeWorktreeFromProject(project.id, worktree.id)
@@ -277,10 +284,6 @@ export async function createConnectionFromProjects(
   // The shared worktree name, checked in every project before anything is pulled or created:
   // the create itself would suffix a name that is taken, and the worktrees would no longer
   // share one.
-  const worktreeName = canonicalizeWorktreeName(opts.worktreeName ?? '')
-  if (opts.worktreeName?.trim() && !worktreeName) {
-    return { ok: false, error: `"${opts.worktreeName.trim()}" cannot be used as a worktree name.` }
-  }
   if (worktreeName) {
     const taken = await Promise.all(
       worktreeProjects.map(async (project) => {

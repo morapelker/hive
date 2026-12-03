@@ -1199,12 +1199,91 @@ describe('createConnectionFromProjects', () => {
         error:
           'Failed to create worktree in "Project 2": the name "checkout-flow" is already taken there'
       })
+      // archive: the branches this attempt created go with their worktrees.
       expect(callsTo(request, 'worktreeOps.delete')).toEqual([
-        expect.objectContaining({ worktreeId: 'worktree-project-1', branchName: 'checkout-flow' }),
-        expect.objectContaining({ worktreeId: 'worktree-project-2', branchName: 'checkout-flow-2' })
+        expect.objectContaining({
+          worktreeId: 'worktree-project-1',
+          branchName: 'checkout-flow',
+          archive: true
+        }),
+        expect.objectContaining({
+          worktreeId: 'worktree-project-2',
+          branchName: 'checkout-flow-2',
+          archive: true
+        })
       ])
       expect(callsTo(request, 'connectionOps.create')).toEqual([])
       expect(worktreeStoreMocks.fireSetupScript).not.toHaveBeenCalled()
+    })
+
+    // A rollback that kept the branches would leave the name taken in every project, and the
+    // name check would refuse each retry.
+    it('can be retried under the same name after a failed attempt', async () => {
+      // Branches per project path, as the backend would have them.
+      const branches = new Map<string, Set<string>>()
+      const branchesOf = (projectPath: string): Set<string> => {
+        if (!branches.has(projectPath)) branches.set(projectPath, new Set())
+        return branches.get(projectPath)!
+      }
+      let connectionAttempts = 0
+      request.mockImplementation(async (method: string, params?: unknown) => {
+        if (method === 'worktreeOps.branchExists') {
+          const { projectPath, branchName } = params as { projectPath: string; branchName: string }
+          return branchesOf(projectPath).has(branchName)
+        }
+        if (method === 'worktreeOps.create') {
+          const { projectId, projectPath, nameHint } = params as {
+            projectId: string
+            projectPath: string
+            nameHint: string
+          }
+          branchesOf(projectPath).add(nameHint)
+          return {
+            success: true,
+            worktree: { ...worktreeFor(projectId), name: nameHint, branch_name: nameHint }
+          }
+        }
+        if (method === 'worktreeOps.delete') {
+          const { projectPath, branchName, archive } = params as {
+            projectPath: string
+            branchName: string
+            archive: boolean
+          }
+          // Only an archive deletes the branch along with the worktree.
+          if (archive) branchesOf(projectPath).delete(branchName)
+          return { success: true }
+        }
+        if (method === 'connectionOps.create' && connectionAttempts++ === 0) {
+          return { success: false, error: 'disk full' }
+        }
+        return happyPath(method, params)
+      })
+
+      const failed = await createConnectionFromProjects(projects, { worktreeName: 'checkout-flow' })
+      expect(failed).toEqual({ ok: false, error: 'Failed to create connection: disk full' })
+      expect(branchesOf('/tmp/project-1').size).toBe(0)
+      expect(branchesOf('/tmp/project-2').size).toBe(0)
+
+      const retried = await createConnectionFromProjects(projects, {
+        worktreeName: 'checkout-flow'
+      })
+      expect(retried).toMatchObject({ ok: true, connectionId: 'connection-created' })
+      expect(callsTo(request, 'worktreeOps.create')).toHaveLength(4)
+    })
+
+    it('keeps the branches of a rolled-back attempt that had no shared name', async () => {
+      request.mockImplementation(async (method: string, params?: unknown) => {
+        if (method === 'connectionOps.create') return { success: false, error: 'disk full' }
+        return happyPath(method, params)
+      })
+
+      const result = await createConnectionFromProjects(projects)
+
+      expect(result).toMatchObject({ ok: false })
+      expect(callsTo(request, 'worktreeOps.delete')).toEqual([
+        expect.objectContaining({ worktreeId: 'worktree-project-1', archive: false }),
+        expect.objectContaining({ worktreeId: 'worktree-project-2', archive: false })
+      ])
     })
 
     it('still creates when the name check itself fails', async () => {

@@ -38,9 +38,13 @@ export function sanitizeWorktreeNameInput(value: string): string {
     .slice(0, 50)
 }
 
-/** The worktree name a typed value stands for; empty when nothing usable was typed. */
+/**
+ * The worktree name a typed value stands for; empty when nothing usable was typed. Drops what
+ * a branch name cannot end with: dashes and dots are left over from typing, and git refuses
+ * a name that ends in ".lock".
+ */
 export function canonicalizeWorktreeName(value: string): string {
-  return sanitizeWorktreeNameInput(value).replace(/[-.]+$/, '')
+  return sanitizeWorktreeNameInput(value).replace(/(?:[-.]|\.lock)+$/, '')
 }
 
 const MODEL_SLUG_CAP = 16
