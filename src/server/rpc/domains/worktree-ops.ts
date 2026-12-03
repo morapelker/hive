@@ -67,7 +67,8 @@ const createWorktreeParamsSchema = z
     projectId: z.string().min(1),
     projectPath: z.string().min(1),
     projectName: z.string().min(1),
-    autoPull: z.boolean().optional()
+    autoPull: z.boolean().optional(),
+    nameHint: z.string().min(1).optional()
   })
   .strict() satisfies z.ZodType<CreateWorktreeParams>
 const deleteWorktreeParamsSchema = z

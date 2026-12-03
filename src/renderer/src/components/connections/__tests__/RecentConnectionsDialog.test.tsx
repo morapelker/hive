@@ -321,6 +321,39 @@ describe('RecentConnectionsDialog pinned selection row', () => {
         expect.objectContaining({ customName: 'Checkout flow' })
       )
     )
+    // No worktree name was typed, so none is asked for.
+    expect(quickCreateConnection.mock.calls[0][1]).not.toHaveProperty('worktreeName')
+  })
+
+  it('passes the typed worktree name, as a branch name, to quickCreateConnection', async () => {
+    const quickCreateConnection = vi.fn().mockResolvedValue('conn-1')
+    useConnectionStore.setState({ quickCreateConnection } as never)
+
+    vi.mocked(connectionApi.getRecentConnections).mockResolvedValue({
+      success: true,
+      entries
+    })
+    render(<RecentConnectionsDialog open onOpenChange={vi.fn()} />)
+    await waitFor(() =>
+      expect(screen.queryByTestId('recent-connections-loading')).not.toBeInTheDocument()
+    )
+
+    await userEvent.click(screen.getByTestId('recent-connections-project-option-proj-a'))
+    await userEvent.click(screen.getByTestId('recent-connections-project-option-proj-b'))
+    await userEvent.click(screen.getByTestId('recent-connections-project-option-proj-c'))
+    await userEvent.click(screen.getByTestId('recent-connection-row-selected-combo'))
+    const input = screen.getByTestId('recent-connections-worktree-name-input')
+    await userEvent.type(input, 'VLC-123 Checkout flow!-')
+    // What is typed is shown as the branch name it will be
+    expect(input).toHaveValue('vlc-123-checkout-flow-')
+    await userEvent.click(screen.getByTestId('recent-connections-create-button'))
+
+    await waitFor(() =>
+      expect(quickCreateConnection).toHaveBeenCalledWith(
+        [alpha, beta, gamma],
+        expect.objectContaining({ worktreeName: 'vlc-123-checkout-flow' })
+      )
+    )
   })
 
   it('pins the exact matching entry first instead of a synthetic row', async () => {

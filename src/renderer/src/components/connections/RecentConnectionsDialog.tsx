@@ -26,6 +26,7 @@ import { connectionApi } from '@/api/connection-api'
 import { toast } from '@/lib/toast'
 import { formatRelativeTime } from '@/lib/format-utils'
 import type { RecentConnectionEntry, RecentConnectionProject } from '@shared/types/connection'
+import { canonicalizeWorktreeName, sanitizeWorktreeNameInput } from '@shared/types/branch-utils'
 import { CreateTaskIcon } from './CreateTaskIcon'
 import {
   applyCreateProgress,
@@ -69,6 +70,9 @@ export function RecentConnectionsDialog({
   const updateSetting = useSettingsStore((s) => s.updateSetting)
   // Optional display name for the new connection (blank keeps the derived "A + B" name)
   const [connectionName, setConnectionName] = useState('')
+  // Optional branch name shared by the new worktree of every project (blank keeps a breed
+  // name each)
+  const [worktreeName, setWorktreeName] = useState('')
   // Keyboard cursor in the project panel (index into filteredProjects), shown while the
   // project filter input has focus
   const [highlightedProjectIndex, setHighlightedProjectIndex] = useState(0)
@@ -99,6 +103,7 @@ export function RecentConnectionsDialog({
     setSelectedProjectIds(new Set())
     setEditingNoteId(null)
     setConnectionName('')
+    setWorktreeName('')
     setHighlightedProjectIndex(0)
     // Closing unmounts the inputs without a blur, so the flag would survive to the next open
     setProjectFilterFocused(false)
@@ -314,8 +319,10 @@ export function RecentConnectionsDialog({
     setCreateTasks(planCreateTasks(projects, autoPull))
     try {
       const customName = connectionName.trim()
+      const sharedWorktreeName = canonicalizeWorktreeName(worktreeName)
       const id = await quickCreateConnection(projects, {
         ...(customName ? { customName } : {}),
+        ...(sharedWorktreeName ? { worktreeName: sharedWorktreeName } : {}),
         autoPull,
         onProgress: (progress) => setCreateTasks((tasks) => applyCreateProgress(tasks, progress)),
         onError: setCreateError
@@ -334,6 +341,7 @@ export function RecentConnectionsDialog({
     selectedId,
     selectedProjects,
     connectionName,
+    worktreeName,
     autoPull,
     quickCreateConnection,
     onOpenChange
@@ -791,8 +799,10 @@ export function RecentConnectionsDialog({
           </div>
         )}
 
-        <DialogFooter className="items-center sm:justify-between">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+        {/* Two rows, as far apart as the dialog's own sections (its gap-4): the names with the
+            Create button on one line, then the pull switch. */}
+        <DialogFooter className="flex-col gap-4 sm:flex-col sm:justify-start sm:space-x-0">
+          <div className="flex min-w-0 items-center gap-2">
             <Input
               placeholder="Connection name (optional)"
               value={connectionName}
@@ -803,43 +813,59 @@ export function RecentConnectionsDialog({
                   void handleCreate()
                 }
               }}
-              className="sm:max-w-xs"
+              className="min-w-0 flex-1"
               disabled={isCreating}
               data-testid="recent-connections-name-input"
             />
-            <label
-              className="flex items-center gap-2 text-sm cursor-pointer"
-              title="Pull each project's base branch (usually main) from origin before creating its worktree, so the connection starts up to date"
+            <Input
+              placeholder="Worktree name (optional)"
+              title="Name the new worktree and its branch the same in every project, instead of a different generated name in each"
+              value={worktreeName}
+              onChange={(e) => setWorktreeName(sanitizeWorktreeNameInput(e.target.value))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isModEnter(e) && selectedId && !isCreating) {
+                  e.preventDefault()
+                  void handleCreate()
+                }
+              }}
+              className="min-w-0 flex-1"
+              disabled={isCreating}
+              data-testid="recent-connections-worktree-name-input"
+            />
+            <Button
+              onClick={handleCreate}
+              disabled={!selectedId || isCreating}
+              className="shrink-0"
+              data-testid="recent-connections-create-button"
             >
-              <Switch
-                checked={autoPull}
-                onCheckedChange={(checked) => void updateSetting('pullBeforeConnection', checked)}
-                disabled={isCreating}
-                data-testid="recent-connections-auto-pull-switch"
-              />
-              <span>Pull latest from origin</span>
-              <span className="text-xs text-muted-foreground">
-                Updates each project&apos;s base branch first
-              </span>
-            </label>
+              {isCreating ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  {autoPull ? 'Pulling & creating...' : 'Creating...'}
+                </>
+              ) : (
+                <>
+                  <Link className="h-4 w-4 mr-2" />
+                  Create
+                </>
+              )}
+            </Button>
           </div>
-          <Button
-            onClick={handleCreate}
-            disabled={!selectedId || isCreating}
-            data-testid="recent-connections-create-button"
+          <label
+            className="flex items-center gap-2 self-start text-sm cursor-pointer"
+            title="Pull each project's base branch (usually main) from origin before creating its worktree, so the connection starts up to date"
           >
-            {isCreating ? (
-              <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                {autoPull ? 'Pulling & creating...' : 'Creating...'}
-              </>
-            ) : (
-              <>
-                <Link className="h-4 w-4 mr-2" />
-                Create
-              </>
-            )}
-          </Button>
+            <Switch
+              checked={autoPull}
+              onCheckedChange={(checked) => void updateSetting('pullBeforeConnection', checked)}
+              disabled={isCreating}
+              data-testid="recent-connections-auto-pull-switch"
+            />
+            <span>Pull latest from origin</span>
+            <span className="text-xs text-muted-foreground">
+              Updates each project&apos;s base branch first
+            </span>
+          </label>
         </DialogFooter>
       </DialogContent>
     </Dialog>

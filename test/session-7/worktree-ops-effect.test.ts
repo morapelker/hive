@@ -116,6 +116,26 @@ describeIf('Session 7: worktree-ops Effect orchestrators', () => {
     expect(autoPullOf(3)).toMatchObject({ autoPull: true })
   })
 
+  test('createWorktreeOpEffect hands a nameHint to git and keeps the name from auto-rename', async () => {
+    const params = { projectId, projectPath: '/tmp/p', projectName: 'p' }
+
+    const named = expectExitSuccess(
+      await run(createWorktreeOpEffect({ ...params, nameHint: 'checkout-flow' }))
+    )
+    expect((gitServiceMocks.createWorktree.mock.calls[0] as unknown[])[2]).toMatchObject({
+      nameHint: 'checkout-flow'
+    })
+    expect(named.worktree?.branch_renamed).toBe(1)
+    expect(testDb.db.getWorktree(named.worktree!.id)?.branch_renamed).toBe(1)
+
+    // Without one, the breed name stays open to the auto-rename.
+    const unnamed = expectExitSuccess(await run(createWorktreeOpEffect(params)))
+    expect((gitServiceMocks.createWorktree.mock.calls[1] as unknown[])[2]).toMatchObject({
+      nameHint: undefined
+    })
+    expect(unnamed.worktree?.branch_renamed).toBe(0)
+  })
+
   test('deleteWorktreeOpEffect archives the worktree row', async () => {
     const wt = testDb.db.createWorktree({
       project_id: projectId,

@@ -38,6 +38,11 @@ export interface CreateWorktreeParams {
    * The New Connection dialog passes its "pull latest" switch here.
    */
   autoPull?: boolean
+  /**
+   * Name the new branch and worktree this instead of picking a breed name (suffixed -2, -3...
+   * when it is taken). The New Connection dialog passes its "worktree name" here.
+   */
+  nameHint?: string
 }
 
 export interface DeleteWorktreeParams {
@@ -288,6 +293,7 @@ export const createWorktreeOpEffect = (
       const result = yield* Effect.tryPromise(() =>
         gitService.createWorktree(params.projectName, breedType, {
           autoPull: params.autoPull ?? autoPullEnabled,
+          nameHint: params.nameHint,
           worktreeCreateScript: project?.worktree_create_script ?? null
         })
       )
@@ -303,13 +309,19 @@ export const createWorktreeOpEffect = (
         }
       }
 
-      const worktree = yield* worktreeRepo.create({
+      const createdWorktree = yield* worktreeRepo.create({
         project_id: params.projectId,
         name: result.name,
         branch_name: result.branchName,
         path: result.path,
         base_branch: result.baseBranch
       })
+
+      // A chosen name is kept: never auto-renamed after the first session title.
+      const worktree = params.nameHint
+        ? ((yield* worktreeRepo.update(createdWorktree.id, { branch_renamed: 1 })) ??
+          createdWorktree)
+        : createdWorktree
 
       yield* copyContextFromProject(params.projectId, worktree.id)
 

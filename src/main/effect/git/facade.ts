@@ -136,7 +136,7 @@ class GitFacade {
     repoPath: string,
     projectName: string,
     breedType?: BreedType,
-    options?: { autoPull?: boolean; worktreeCreateScript?: string | null }
+    options?: { autoPull?: boolean; nameHint?: string; worktreeCreateScript?: string | null }
   ): Promise<CreateWorktreeResult> {
     return runResult(Effect.flatMap(Git, (git) => git.worktree.create(repoPath, projectName, breedType, options)))
   }

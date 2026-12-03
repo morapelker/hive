@@ -975,41 +975,45 @@ const make = Effect.gen(function* () {
             } catch {
               // Missing or unreadable worktree directory only reduces collision hints.
             }
-            const breedName = selectUniqueBreedName(
-              new Set([...existingBranches, ...existingWorktreeBranches, ...existingDirs]),
-              breedType
-            )
-            const worktreePath = join(projectWorktreesDir, `${projectName}--${breedName}`)
+            const existingNames = new Set([...existingBranches, ...existingWorktreeBranches, ...existingDirs])
+            // A name the caller asked for is used as given, suffixed only when it is taken.
+            let worktreeName = options?.nameHint || selectUniqueBreedName(existingNames, breedType)
+            if (options?.nameHint && existingNames.has(worktreeName)) {
+              let suffix = 2
+              while (existingNames.has(`${options.nameHint}-${suffix}`) && suffix <= 9999) suffix += 1
+              worktreeName = `${options.nameHint}-${suffix}`
+            }
+            const worktreePath = join(projectWorktreesDir, `${projectName}--${worktreeName}`)
             try {
               if (createScript) {
                 const scriptResult = await runWorktreeCreateScript({
                   script: createScript,
                   projectPath: repoPath,
                   worktreePath,
-                  branchName: breedName,
+                  branchName: worktreeName,
                   baseBranch: defaultBranch,
                   baseRef: defaultBranch,
                   mode: 'new'
                 })
                 if (!scriptResult.success) {
-                  await cleanupFailedWorktreeCreate(git, worktreePath, breedName)
+                  await cleanupFailedWorktreeCreate(git, worktreePath, worktreeName)
                   throw new Error(
                     `${scriptResult.error ?? 'Script failed'}\n${scriptResult.output}`
                   )
                 }
                 if (!existsSync(worktreePath)) {
-                  await cleanupFailedWorktreeCreate(git, worktreePath, breedName)
+                  await cleanupFailedWorktreeCreate(git, worktreePath, worktreeName)
                   throw new Error(
                     `Worktree create script exited successfully but no worktree exists at ${worktreePath}`
                   )
                 }
               } else {
-                await git.raw(['worktree', 'add', '-b', breedName, worktreePath, defaultBranch])
+                await git.raw(['worktree', 'add', '-b', worktreeName, worktreePath, defaultBranch])
               }
               return {
                 success: true as const,
-                name: breedName,
-                branchName: breedName,
+                name: worktreeName,
+                branchName: worktreeName,
                 path: worktreePath,
                 baseBranch: defaultBranch,
                 pullInfo: { pulled: pullResult.success && autoPull, updated: pullResult.updated || false }

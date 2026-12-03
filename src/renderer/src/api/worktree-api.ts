@@ -44,6 +44,8 @@ type WorktreeCreateParams = {
 type WorktreeCreateNewParams = WorktreeCreateParams & {
   /** Overrides the "auto-pull before worktree" setting for this one creation. */
   autoPull?: boolean
+  /** Name the branch and worktree this instead of a breed name (suffixed when taken). */
+  nameHint?: string
 }
 
 type WorktreeCreateFromBranchParams = WorktreeCreateParams & {
@@ -157,7 +159,8 @@ export const worktreeApi = {
       projectId: params.projectId,
       projectPath: params.projectPath,
       projectName: params.projectName,
-      ...(params.autoPull === undefined ? {} : { autoPull: params.autoPull })
+      ...(params.autoPull === undefined ? {} : { autoPull: params.autoPull }),
+      ...(params.nameHint === undefined ? {} : { nameHint: params.nameHint })
     }),
   createFromBranch: async (params: WorktreeCreateFromBranchParams): Promise<WorktreeOpsResult> =>
     getRendererRpcClient().request<WorktreeOpsResult>('worktreeOps.createFromBranch', {

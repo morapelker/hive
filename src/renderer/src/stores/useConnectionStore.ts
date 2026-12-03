@@ -17,10 +17,11 @@ export type ConnectionGitView = 'connection' | 'base'
 /**
  * `autoPull` and `onProgress` are the helper's: a pull of every project's base branch before
  * the first worktree is cut (a failed pull creates nothing), and word of each step as it runs.
+ * So is `worktreeName`: one branch name for the new worktree of every project.
  */
 export type QuickCreateConnectionOptions = Pick<
   CreateConnectionFromProjectsOptions,
-  'savedProjectId' | 'customName' | 'autoPull' | 'onProgress'
+  'savedProjectId' | 'customName' | 'autoPull' | 'worktreeName' | 'onProgress'
 > & {
   /**
    * Handed the reason when the connection is not created, in place of the error toast: for a
