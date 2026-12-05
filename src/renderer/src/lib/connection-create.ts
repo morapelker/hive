@@ -46,15 +46,16 @@ export interface CreateConnectionFromProjectsOptions {
    * Whether to pull each project's base branch (the branch its new worktree is cut from) from
    * origin first. The New Connection dialog passes its switch.
    *
-   * - `true`: every project is pulled (fast-forward only, in parallel) before the first
-   *   worktree is created. A pull that fails stops everything there: nothing is created, and
-   *   the result names each project and why.
+   * - `true`: every project is pulled (in parallel) before the first worktree is created,
+   *   the way the Pull button of its checkout pulls: a base branch with commits of its own is
+   *   merged with what comes in, not refused. A pull that fails stops everything there:
+   *   nothing is created, and the result names each project and why.
    * - `false`: no pull; the worktrees are cut from the local branches as they are.
    * - left out: the "auto-pull before worktree" setting decides, per worktree and best effort
    *   (a failed pull falls back to the local branch without a word).
    *
    * A `useBase` project is never pulled: no worktree is cut from it, and a branch that cannot
-   * be fast-forwarded is no reason not to connect it as it is.
+   * be pulled is no reason not to connect it as it is.
    */
   autoPull?: boolean
   /**
@@ -148,10 +149,10 @@ export function connectableProjects<T extends ConnectionProjectInput>(projects: 
 }
 
 /**
- * Why a fast-forward of `branch` from origin did not happen, in a line a person can act on.
- * The two cases git answers at length (the branch has commits origin lacks, or the incoming
- * commits touch files with uncommitted edits) are named; anything else is git's own
- * `fatal:` / `error:` line.
+ * Why a pull of `branch` from origin did not happen, in a line a person can act on. The cases
+ * git answers at length (a branch that may only be fast-forwarded has commits origin lacks,
+ * the incoming commits touch files with uncommitted edits, the merge of the two stopped on
+ * conflicts) are named; anything else is git's own `fatal:` / `error:` line.
  */
 export function describePullFailure(branch: string, gitError: string | undefined): string {
   const text = gitError ?? ''
@@ -163,6 +164,10 @@ export function describePullFailure(branch: string, gitError: string | undefined
   }
   if (/unmerged files|unresolved conflict|not concluded your merge/i.test(text)) {
     return `${branch} has a merge with unresolved conflicts`
+  }
+  // A pull that merges, stopped halfway: the checkout is left with the conflicts to resolve.
+  if (/CONFLICT \(|automatic merge failed/i.test(text)) {
+    return `merging origin/${branch} into ${branch} left conflicts to resolve in the project`
   }
   if (/block timeout/i.test(text)) {
     return 'origin stopped responding'
@@ -176,9 +181,17 @@ export function describePullFailure(branch: string, gitError: string | undefined
 }
 
 /**
- * Fast-forward the branch a new worktree of `project` would be cut from (the project
- * checkout's current branch) from origin. A project with nothing to pull (no origin, a branch
- * that was never pushed, a detached HEAD) counts as pulled.
+ * Pull the branch a new worktree of `project` would be cut from (the project checkout's
+ * current branch) from origin, the way the Pull button of that checkout does: it is the same
+ * `useGitStore.pull`. So whatever the button gets through, this gets through: commits origin
+ * lacks are merged with what comes in instead of being refused, a repository never told how to
+ * pull is asked about (or set up without asking, when that was remembered), and what came in
+ * is listed in the checkout's Changes panel.
+ *
+ * The button is off for a branch that tracks nothing, and there is nothing of its own to
+ * merge then: such a branch is fast-forwarded when origin has one of its name. A project with
+ * nothing to pull (no origin, a branch that was never pushed, a detached HEAD) counts as
+ * pulled.
  */
 async function pullProjectBaseBranch(
   project: ConnectionProjectInput
@@ -190,10 +203,19 @@ async function pullProjectBaseBranch(
     }
     const branch = info.branch.name
     if (!branch || branch === 'HEAD') return { ok: true }
-    const pulled = await gitApi.syncBranchWithOrigin(project.path, branch)
-    return pulled.success
-      ? { ok: true }
-      : { ok: false, error: describePullFailure(branch, pulled.error) }
+    if (!info.branch.tracking) {
+      const synced = await gitApi.syncBranchWithOrigin(project.path, branch)
+      return synced.success
+        ? { ok: true }
+        : { ok: false, error: describePullFailure(branch, synced.error) }
+    }
+    // Dynamic import avoids a store cycle (the git store imports the worktree store).
+    const { useGitStore } = await import('@/stores/useGitStore')
+    const pulled = await useGitStore.getState().pull(project.path)
+    if (pulled.success) return { ok: true }
+    // Left at the pull-setup dialog: say so, in place of git's page of hints.
+    if (pulled.cancelled) return { ok: false, error: 'pull setup cancelled' }
+    return { ok: false, error: describePullFailure(branch, pulled.error) }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }

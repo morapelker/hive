@@ -56,6 +56,7 @@ vi.mock('@/lib/toast', () => ({
 }))
 
 import { useConnectionStore } from '@/stores/useConnectionStore'
+import { usePullStrategyPromptStore } from '@/stores/usePullStrategyPromptStore'
 import { toast } from '@/lib/toast'
 import {
   CONNECTION_MAX_PROJECTS,
@@ -264,22 +265,39 @@ describe('createConnectionFromProjects', () => {
       { projectId: 'project-2', projectPath: '/tmp/project-2', projectName: 'Project 2' }
     ]
 
-    /** Every project's checkout is on main and its pull goes through, unless `overrides` says otherwise. */
+    const branchInfo = (name: string, tracking: string | null): Record<string, unknown> => ({
+      success: true,
+      branch: { name, tracking, ahead: 0, behind: 0 }
+    })
+
+    /**
+     * Every project's checkout is on main, which follows origin/main, and its pull goes
+     * through, unless `overrides` says otherwise.
+     */
     const withGit =
       (overrides: (method: string, params: Record<string, unknown>) => unknown = () => undefined) =>
       async (method: string, params?: unknown): Promise<unknown> => {
         const answer = overrides(method, (params ?? {}) as Record<string, unknown>)
         if (answer !== undefined) return answer
-        if (method === 'gitOps.getBranchInfo') {
-          return { success: true, branch: { name: 'main', tracking: null, ahead: 0, behind: 0 } }
-        }
-        if (method === 'gitOps.syncBranchWithOrigin') {
+        if (method === 'gitOps.getBranchInfo') return branchInfo('main', 'origin/main')
+        if (method === 'gitOps.pull' || method === 'gitOps.syncBranchWithOrigin') {
           return { success: true, updated: true }
         }
+        // The git store looks at the checkout again after a pull
+        if (method === 'gitOps.getFileStatuses') return { success: true, files: [] }
         return happyPath(method, params)
       }
 
     const methodsCalled = (): string[] => request.mock.calls.map(([method]) => method as string)
+
+    /** The checkouts pulled the way their Pull button pulls, in the order they were asked. */
+    const pulledPaths = (): unknown[] =>
+      callsTo(request, 'gitOps.pull').map((params) => (params as { worktreePath: string }).worktreePath)
+
+    afterEach(() => {
+      // A pull-setup dialog a test left open must not answer the next one
+      usePullStrategyPromptStore.getState().answer(false, true)
+    })
 
     it('sends no autoPull and pulls nothing itself when the option is left out, so the setting decides', async () => {
       await createConnectionFromProjects(projects)
@@ -288,6 +306,7 @@ describe('createConnectionFromProjects', () => {
       for (const params of callsTo(request, 'worktreeOps.create')) {
         expect(params).not.toHaveProperty('autoPull')
       }
+      expect(callsTo(request, 'gitOps.pull')).toEqual([])
       expect(callsTo(request, 'gitOps.syncBranchWithOrigin')).toEqual([])
     })
 
@@ -296,17 +315,18 @@ describe('createConnectionFromProjects', () => {
 
       expect(result).toMatchObject({ ok: true })
       expect(callsTo(request, 'gitOps.getBranchInfo')).toEqual([])
+      expect(callsTo(request, 'gitOps.pull')).toEqual([])
       expect(callsTo(request, 'gitOps.syncBranchWithOrigin')).toEqual([])
       expect(callsTo(request, 'worktreeOps.create')).toEqual(
         base.map((params) => ({ ...params, autoPull: false }))
       )
     })
 
-    it("with autoPull: true, pulls every project's current branch before the first worktree is created", async () => {
+    it("with autoPull: true, pulls every project's checkout the way its Pull button does, before the first worktree is created", async () => {
       request.mockImplementation(
         withGit((method, params) =>
           method === 'gitOps.getBranchInfo' && params.worktreePath === '/tmp/project-2'
-            ? { success: true, branch: { name: 'develop', tracking: null, ahead: 0, behind: 0 } }
+            ? branchInfo('develop', 'origin/develop')
             : undefined
         )
       )
@@ -314,25 +334,135 @@ describe('createConnectionFromProjects', () => {
       const result = await createConnectionFromProjects(projects, { autoPull: true })
 
       expect(result).toMatchObject({ ok: true, connectionId: 'connection-created' })
-      expect(callsTo(request, 'gitOps.syncBranchWithOrigin')).toEqual([
-        { worktreePath: '/tmp/project-1', branch: 'main' },
-        { worktreePath: '/tmp/project-2', branch: 'develop' }
+      // The button's pull: the checkout's current branch, with no remote, branch or rebase
+      // said. Never the fast-forward-only sync, which a branch with commits of its own fails.
+      expect(callsTo(request, 'gitOps.pull')).toEqual([
+        { worktreePath: '/tmp/project-1', configureStrategy: false },
+        { worktreePath: '/tmp/project-2', configureStrategy: false }
       ])
+      expect(callsTo(request, 'gitOps.syncBranchWithOrigin')).toEqual([])
       const methods = methodsCalled()
-      expect(methods.lastIndexOf('gitOps.syncBranchWithOrigin')).toBeLessThan(
-        methods.indexOf('worktreeOps.create')
-      )
+      expect(methods.lastIndexOf('gitOps.pull')).toBeLessThan(methods.indexOf('worktreeOps.create'))
       // Already pulled: the create must not pull a second time
       expect(callsTo(request, 'worktreeOps.create')).toEqual(
         base.map((params) => ({ ...params, autoPull: false }))
       )
     })
 
+    it('sets up a repository that was never told how to pull once the user agrees, and pulls it again', async () => {
+      request.mockImplementation(
+        withGit((method, params) =>
+          method === 'gitOps.pull' &&
+          params.worktreePath === '/tmp/project-2' &&
+          params.configureStrategy !== true
+            ? {
+                success: false,
+                error: 'fatal: Need to specify how to reconcile divergent branches.',
+                needsPullStrategy: true
+              }
+            : undefined
+        )
+      )
+
+      const creating = createConnectionFromProjects(projects, { autoPull: true })
+      await vi.waitFor(() =>
+        expect(usePullStrategyPromptStore.getState().requests).toEqual([
+          expect.objectContaining({ worktreePath: '/tmp/project-2' })
+        ])
+      )
+      // Nothing is created while the question is open
+      expect(callsTo(request, 'worktreeOps.create')).toEqual([])
+      usePullStrategyPromptStore.getState().answer(true)
+
+      expect(await creating).toMatchObject({ ok: true })
+      expect(callsTo(request, 'gitOps.pull')).toContainEqual({
+        worktreePath: '/tmp/project-2',
+        configureStrategy: true
+      })
+      expect(callsTo(request, 'worktreeOps.create')).toHaveLength(2)
+    })
+
+    it('creates nothing when the pull setup is left unanswered', async () => {
+      request.mockImplementation(
+        withGit((method, params) =>
+          method === 'gitOps.pull' && params.worktreePath === '/tmp/project-2'
+            ? {
+                success: false,
+                error: 'fatal: Need to specify how to reconcile divergent branches.',
+                needsPullStrategy: true
+              }
+            : undefined
+        )
+      )
+
+      const creating = createConnectionFromProjects(projects, { autoPull: true })
+      await vi.waitFor(() =>
+        expect(usePullStrategyPromptStore.getState().requests).toHaveLength(1)
+      )
+      usePullStrategyPromptStore.getState().answer(false)
+
+      expect(await creating).toEqual({
+        ok: false,
+        error: 'Could not pull "Project 2": pull setup cancelled'
+      })
+      expect(callsTo(request, 'worktreeOps.create')).toEqual([])
+    })
+
+    it('fast-forwards a branch that follows nothing, for which the Pull button is off', async () => {
+      request.mockImplementation(
+        withGit((method, params) =>
+          method === 'gitOps.getBranchInfo' && params.worktreePath === '/tmp/project-2'
+            ? branchInfo('develop', null)
+            : undefined
+        )
+      )
+
+      const result = await createConnectionFromProjects(projects, { autoPull: true })
+
+      expect(result).toMatchObject({ ok: true })
+      expect(pulledPaths()).toEqual(['/tmp/project-1'])
+      expect(callsTo(request, 'gitOps.syncBranchWithOrigin')).toEqual([
+        { worktreePath: '/tmp/project-2', branch: 'develop' }
+      ])
+      const methods = methodsCalled()
+      expect(methods.lastIndexOf('gitOps.syncBranchWithOrigin')).toBeLessThan(
+        methods.indexOf('worktreeOps.create')
+      )
+    })
+
+    it('creates nothing when a branch that follows nothing cannot be fast-forwarded', async () => {
+      request.mockImplementation(
+        withGit((method) => {
+          if (method === 'gitOps.getBranchInfo') return branchInfo('main', null)
+          if (method === 'gitOps.syncBranchWithOrigin') {
+            return {
+              success: false,
+              updated: false,
+              error:
+                "hint: Diverging branches can't be fast-forwarded\nfatal: Not possible to fast-forward, aborting."
+            }
+          }
+          return undefined
+        })
+      )
+
+      const result = await createConnectionFromProjects(projects, { autoPull: true })
+
+      expect(result).toEqual({
+        ok: false,
+        error:
+          'Could not pull "Project 1": local main has commits that origin/main does not, so it cannot be fast-forwarded\n' +
+          'Could not pull "Project 2": local main has commits that origin/main does not, so it cannot be fast-forwarded'
+      })
+      expect(callsTo(request, 'gitOps.pull')).toEqual([])
+      expect(callsTo(request, 'worktreeOps.create')).toEqual([])
+    })
+
     it('waits for the slowest pull before creating any worktree', async () => {
       let finishSlowPull: (value: unknown) => void = () => {}
       request.mockImplementation(
         withGit((method, params) =>
-          method === 'gitOps.syncBranchWithOrigin' && params.worktreePath === '/tmp/project-1'
+          method === 'gitOps.pull' && params.worktreePath === '/tmp/project-1'
             ? new Promise((resolve) => {
                 finishSlowPull = resolve
               })
@@ -341,9 +471,7 @@ describe('createConnectionFromProjects', () => {
       )
 
       const creating = createConnectionFromProjects(projects, { autoPull: true })
-      await vi.waitFor(() =>
-        expect(callsTo(request, 'gitOps.syncBranchWithOrigin')).toHaveLength(2)
-      )
+      await vi.waitFor(() => expect(callsTo(request, 'gitOps.pull')).toHaveLength(2))
       // Project 2 is pulled, project 1 is not yet: nothing may be created
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(callsTo(request, 'worktreeOps.create')).toEqual([])
@@ -357,12 +485,11 @@ describe('createConnectionFromProjects', () => {
     it('creates nothing when a pull fails, and says which project and why', async () => {
       request.mockImplementation(
         withGit((method, params) =>
-          method === 'gitOps.syncBranchWithOrigin' && params.worktreePath === '/tmp/project-2'
+          method === 'gitOps.pull' && params.worktreePath === '/tmp/project-2'
             ? {
                 success: false,
-                updated: false,
                 error:
-                  "hint: Diverging branches can't be fast-forwarded\nfatal: Not possible to fast-forward, aborting."
+                  'Auto-merging f.txt\nCONFLICT (content): Merge conflict in f.txt\nAutomatic merge failed; fix conflicts and then commit the result.\nFrom github.com:acme/web\n * branch            main       -> FETCH_HEAD\n'
               }
             : undefined
         )
@@ -373,7 +500,7 @@ describe('createConnectionFromProjects', () => {
       expect(result).toEqual({
         ok: false,
         error:
-          'Could not pull "Project 2": local main has commits that origin/main does not, so it cannot be fast-forwarded'
+          'Could not pull "Project 2": merging origin/main into main left conflicts to resolve in the project'
       })
       expect(callsTo(request, 'worktreeOps.create')).toEqual([])
       expect(callsTo(request, 'connectionOps.create')).toEqual([])
@@ -384,14 +511,13 @@ describe('createConnectionFromProjects', () => {
     it('names every project whose pull failed, one per line', async () => {
       request.mockImplementation(
         withGit((method, params) => {
-          if (method !== 'gitOps.syncBranchWithOrigin') return undefined
+          if (method !== 'gitOps.pull') return undefined
           return params.worktreePath === '/tmp/project-1'
             ? {
                 success: false,
-                updated: false,
                 error: "fatal: unable to access 'https://x/': Could not resolve host: x"
               }
-            : { success: false, updated: false }
+            : { success: false }
         })
       )
 
@@ -412,7 +538,7 @@ describe('createConnectionFromProjects', () => {
           if (method === 'gitOps.getBranchInfo' && params.worktreePath === '/tmp/project-1') {
             return { success: false, error: 'not a git repository' }
           }
-          if (method === 'gitOps.syncBranchWithOrigin') throw new Error('RPC connection lost')
+          if (method === 'gitOps.pull') throw new Error('RPC connection lost')
           return undefined
         })
       )
@@ -431,15 +557,14 @@ describe('createConnectionFromProjects', () => {
     it('has nothing to pull on a detached HEAD and goes on to create the worktrees', async () => {
       request.mockImplementation(
         withGit((method) =>
-          method === 'gitOps.getBranchInfo'
-            ? { success: true, branch: { name: 'HEAD', tracking: null, ahead: 0, behind: 0 } }
-            : undefined
+          method === 'gitOps.getBranchInfo' ? branchInfo('HEAD', null) : undefined
         )
       )
 
       const result = await createConnectionFromProjects(projects, { autoPull: true })
 
       expect(result).toMatchObject({ ok: true })
+      expect(callsTo(request, 'gitOps.pull')).toEqual([])
       expect(callsTo(request, 'gitOps.syncBranchWithOrigin')).toEqual([])
       expect(callsTo(request, 'worktreeOps.create')).toHaveLength(2)
     })
@@ -496,8 +621,8 @@ describe('createConnectionFromProjects', () => {
       it('reports the pull that failed with its reason, and no worktree step after it', async () => {
         request.mockImplementation(
           withGit((method, params) =>
-            method === 'gitOps.syncBranchWithOrigin' && params.worktreePath === '/tmp/project-2'
-              ? { success: false, updated: false, error: 'fatal: boom' }
+            method === 'gitOps.pull' && params.worktreePath === '/tmp/project-2'
+              ? { success: false, error: 'fatal: boom' }
               : undefined
           )
         )
@@ -543,6 +668,10 @@ describe('createConnectionFromProjects', () => {
       [
         'error: Pulling is not possible because you have unmerged files.\nhint: Fix them up in the work tree',
         'main has a merge with unresolved conflicts'
+      ],
+      [
+        'Auto-merging f.txt\nCONFLICT (content): Merge conflict in f.txt\nAutomatic merge failed; fix conflicts and then commit the result.\nFrom github.com:acme/web\n * branch            main       -> FETCH_HEAD\n',
+        'merging origin/main into main left conflicts to resolve in the project'
       ],
       ['block timeout reached', 'origin stopped responding'],
       [
@@ -684,6 +813,7 @@ describe('createConnectionFromProjects', () => {
     })
     const gitCalls = (): unknown[] => [
       ...callsTo(request, 'gitOps.getBranchInfo'),
+      ...callsTo(request, 'gitOps.pull'),
       ...callsTo(request, 'gitOps.syncBranchWithOrigin')
     ]
 
@@ -713,9 +843,13 @@ describe('createConnectionFromProjects', () => {
       const third = { id: 'project-3', path: '/tmp/project-3', name: 'Project 3' }
       request.mockImplementation(async (method: string, params?: unknown) => {
         if (method === 'gitOps.getBranchInfo') {
-          return { success: true, branch: { name: 'main', tracking: null, ahead: 0, behind: 0 } }
+          return {
+            success: true,
+            branch: { name: 'main', tracking: 'origin/main', ahead: 0, behind: 0 }
+          }
         }
-        if (method === 'gitOps.syncBranchWithOrigin') return { success: true, updated: true }
+        if (method === 'gitOps.pull') return { success: true, updated: true }
+        if (method === 'gitOps.getFileStatuses') return { success: true, files: [] }
         return happyPath(method, params)
       })
 
@@ -729,9 +863,9 @@ describe('createConnectionFromProjects', () => {
         { worktreeIds: ['worktree-project-1', 'base-project-2', 'worktree-project-3'] }
       ])
       // Only the projects that get a worktree are pulled, created in and set up.
-      expect(callsTo(request, 'gitOps.syncBranchWithOrigin')).toEqual([
-        { worktreePath: '/tmp/project-1', branch: 'main' },
-        { worktreePath: '/tmp/project-3', branch: 'main' }
+      expect(callsTo(request, 'gitOps.pull')).toEqual([
+        { worktreePath: '/tmp/project-1', configureStrategy: false },
+        { worktreePath: '/tmp/project-3', configureStrategy: false }
       ])
       expect(
         callsTo(request, 'worktreeOps.create').map((p) => (p as { projectId: string }).projectId)

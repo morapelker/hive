@@ -8,6 +8,7 @@ import { useCommandPaletteStore } from '@/stores/useCommandPaletteStore'
 import { useFileSearchStore } from '@/stores/useFileSearchStore'
 import { useWorktreeStore } from '@/stores/useWorktreeStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { usePullStrategyPromptStore } from '@/stores/usePullStrategyPromptStore'
 import { Switch } from '@/components/ui/switch'
 import { LanguageIcon } from '@/components/projects/LanguageIcon'
 import { DataProjectIcon } from '@/components/data-projects/DataProjectIcon'
@@ -811,6 +812,10 @@ function ProjectSwitcherPanel(): React.JSX.Element {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      // The pull-setup dialog, which a pull for a new connection opens over the switcher for a
+      // repository never told how to pull, owns the keys until it is answered: Enter is its
+      // answer and Escape leaves it, not the switcher.
+      if (usePullStrategyPromptStore.getState().requests.length > 0) return
       const { rows, highlighted, pinnedSet, creating, close } = latest.current
       const swallow = (): void => {
         event.preventDefault()
