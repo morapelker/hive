@@ -154,6 +154,43 @@ describe('opening a git project from the switcher over a database', () => {
   })
 })
 
+describe('a ticket the switcher was opened over', () => {
+  const openTicket = (): void => {
+    useKanbanStore.setState({
+      selectedTicketId: 'ticket-1',
+      selectedTicketRef: { ticketId: 'ticket-1', projectId: 'ledger-worker' }
+    })
+  }
+  const openTicketId = (): string | null => useKanbanStore.getState().selectedTicketId
+
+  it('is closed when a git project is opened', () => {
+    openTicket()
+    openSwitcherProject({ kind: 'git', id: 'ledger-worker' })
+    expect(openTicketId()).toBeNull()
+    expect(useKanbanStore.getState().selectedTicketRef).toBeNull()
+  })
+
+  it('is closed when a database is opened', () => {
+    openTicket()
+    openSwitcherProject({ kind: 'data', id: 'db-b' })
+    expect(selectedDatabase()).toBe('db-b')
+    expect(openTicketId()).toBeNull()
+  })
+
+  it('stays open when unsaved edits of a database are kept and nothing is opened', async () => {
+    openDatabaseWithStagedEdits()
+    openTicket()
+
+    openSwitcherProject({ kind: 'git', id: 'ledger-worker' })
+    await answer(false)
+    expect(openTicketId()).toBe('ticket-1')
+
+    openSwitcherProject({ kind: 'data', id: 'db-b' })
+    await answer(false)
+    expect(openTicketId()).toBe('ticket-1')
+  })
+})
+
 describe('what a project opened from the switcher shows', () => {
   const worktree = (id: string, projectId: string, isDefault = false) =>
     ({

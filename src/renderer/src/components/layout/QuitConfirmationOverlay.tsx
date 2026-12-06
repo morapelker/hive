@@ -42,7 +42,9 @@ export function QuitConfirmationOverlay(): React.JSX.Element | null {
   if (!isVisible) return null
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center">
+    // Above everything the app can have open, the "Go to project" switcher (z-[10000]) and what
+    // opens over it (z-[10001]) included: the hint takes no clicks and is gone in a moment.
+    <div className="pointer-events-none fixed inset-0 z-[10002] flex items-center justify-center">
       <div className="animate-in fade-in zoom-in-95 duration-150 rounded-[11px] border border-black/14 dark:border-white/14 bg-background/96 backdrop-blur-2xl px-6 py-4 text-center shadow-[0_16px_36px_rgba(0,0,0,0.24)]">
         <div className="text-[13px] font-medium">
           Press{' '}

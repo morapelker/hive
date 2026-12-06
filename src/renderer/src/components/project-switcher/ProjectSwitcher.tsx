@@ -1,4 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { DismissableLayer, FocusScope } from 'radix-ui/internal'
 import { Check, Copy, GitBranch, Link, Pin, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isMac } from '@/lib/platform'
@@ -45,6 +47,9 @@ import { useSwitcherProjects, type SwitcherItem } from './useSwitcherProjects'
 // Nothing typed: Pinned, Recent, All projects. Text typed: one ranked list (the rules are in
 // lib/project-switcher). Opened from the sidebar's "Go to project" row and the command
 // palette's "Switch to Project" (useProjectSwitcherStore.toggle).
+//
+// It is drawn above everything on screen when it opens, so it can be opened from anywhere: over
+// a dialog too, such as an open ticket with its terminal (SwitcherLayer).
 //
 // Keys are taken on `window` in the capture phase, ahead of every document-level handler of
 // the app (shortcuts, vim mode, jump hints, a sidebar Escape): while the switcher is open,
@@ -191,6 +196,48 @@ function resolveHighlight(
   }
   if (firstResult < rows.length) return firstResult
   return searching ? -1 : rows.length - 1
+}
+
+/** The store puts the focus back where it was (or leaves it to what took it), not the layer. */
+const keepFocus = (event: Event): void => event.preventDefault()
+
+/**
+ * The switcher's layer: on the body, above everything that is on screen when it opens.
+ *
+ * A modal dialog (an open ticket) is on the body above the app, keeps the focus inside itself
+ * and turns pointer events off for the rest of the page. So the layer is on the body too, and
+ * it is one of the dialogs' layers, made of what a dialog is made of: while it is up the dialog
+ * under it lets go of the focus and ignores clicks and Escape, and gets all three back when the
+ * switcher closes. It does not trap the focus itself, so `close` can put the focus back at
+ * once, before the layer is gone.
+ *
+ * z-[10000]: above every other layer of the app. Dialogs, their overlays and the menus they
+ * open are on z-50, the prompts and notifications that float over those on z-60, the
+ * forced-update modal on z-1000 and the image lightbox on z-9999. Whatever follows the layer
+ * on the body was opened after it (the pull-setup dialog, a dialog that opens meanwhile) and
+ * is lifted above it, whatever z-index it asks for itself (a menu's is set inline): it has to
+ * be answered, and under the switcher it could not be.
+ */
+function SwitcherLayer({
+  onOpenFocus,
+  children
+}: {
+  /** Called once the layer is the one on top: a dialog under it would take back a focus sooner. */
+  onOpenFocus: (event: Event) => void
+  children: React.ReactNode
+}): React.JSX.Element {
+  return createPortal(
+    <FocusScope.Root asChild onMountAutoFocus={onOpenFocus} onUnmountAutoFocus={keepFocus}>
+      <DismissableLayer.Root
+        disableOutsidePointerEvents
+        className="fixed inset-0 z-[10000] [&~*]:!z-[10001]"
+        data-testid="project-switcher-layer"
+      >
+        {children}
+      </DismissableLayer.Root>
+    </FocusScope.Root>,
+    document.body
+  )
 }
 
 function Highlighted({
@@ -562,7 +609,8 @@ function ProjectSwitcherPanel(): React.JSX.Element {
     void useWorktreeStore.getState().hydrateAllWorktrees()
   }, [])
 
-  useLayoutEffect(() => {
+  const focusField = useCallback((event: Event): void => {
+    event.preventDefault()
     inputRef.current?.focus({ preventScroll: true })
   }, [])
 
@@ -941,9 +989,9 @@ function ProjectSwitcherPanel(): React.JSX.Element {
   )
 
   return (
-    <>
+    <SwitcherLayer onOpenFocus={focusField}>
       <div
-        className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
         data-testid="project-switcher-backdrop"
         onMouseDown={(event) => {
           // Keeps the click from moving the focus before `close` puts it back.
@@ -952,7 +1000,7 @@ function ProjectSwitcherPanel(): React.JSX.Element {
         }}
       />
       <div
-        className="fixed left-1/2 top-[14%] z-50 w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2"
+        className="absolute left-1/2 top-[14%] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2"
         data-testid="project-switcher"
         role="dialog"
         aria-label="Go to project"
@@ -1214,7 +1262,7 @@ function ProjectSwitcherPanel(): React.JSX.Element {
           </div>
         </div>
       </div>
-    </>
+    </SwitcherLayer>
   )
 }
 
