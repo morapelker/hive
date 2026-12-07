@@ -1848,14 +1848,15 @@ export function MergeOnDoneDialog() {
               >
                 Keep
               </Button>
-              {/* The default is the action on the right. With the unpin offer that is the
-                  archive that ends the queue, plus the unpin; the plain ones stay next to it */}
+              {/* The default is the action on the right: Archive all when it is offered, else
+                  Archive. With the unpin offer that is the archive that ends the queue, plus the
+                  unpin; the plain ones stay next to it */}
               <div className="flex flex-wrap items-center justify-end gap-2">
                 {!unpinProject ? (
                   <>
+                    {archiveButton('Archive', !archiveAllOffered, archiving, () => void handleArchive())}
                     {archiveAllOffered &&
-                      archiveButton(archiveAllLabel, false, archivingAll, () => void handleArchiveAll())}
-                    {archiveButton('Archive', true, archiving, () => void handleArchive())}
+                      archiveButton(archiveAllLabel, true, archivingAll, () => void handleArchiveAll())}
                   </>
                 ) : archiveAllOffered ? (
                   <>

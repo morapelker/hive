@@ -677,6 +677,16 @@ describe('MergeOnDoneDialog — Archive all (connection queue)', () => {
     expect(screen.getByRole('button', { name: 'Keep' })).toBeTruthy()
   })
 
+  it('makes Archive all the default action, on the right of Archive', async () => {
+    render(<MergeOnDoneDialog />)
+
+    const archiveAll = await screen.findByRole('button', { name: 'Archive all' })
+    const archive = screen.getByRole('button', { name: 'Archive' })
+    expect(archiveAll.className).toContain('bg-primary')
+    expect(archive.className).not.toContain('bg-primary')
+    expect(archive.compareDocumentPosition(archiveAll)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
   it('offers Archive all after merging the last member with work, too', async () => {
     gitApiMocks.branchDiffShortStat.mockResolvedValueOnce({
       success: true,
