@@ -705,7 +705,7 @@ describe('progress', () => {
 })
 
 describe('runBoardCardState', () => {
-  it('summarizes a running run: progress, merged of total and the sessions at work', () => {
+  it('summarizes a running run: progress, its tickets counted and the sessions at work', () => {
     const state = runBoardCardState(
       makeDetail({ status: 'running', title: 'Checkout redesign' }, [
         { key: 'A1', status: 'merged' },
@@ -721,6 +721,10 @@ describe('runBoardCardState', () => {
     expect(state).toMatchObject({
       title: 'Checkout redesign',
       merged: 1,
+      skipped: 0,
+      skippedKeys: [],
+      processed: 1,
+      pending: 1,
       total: 6,
       running: 2,
       phase: 'running',
@@ -902,6 +906,30 @@ describe('runBoardCardState', () => {
     expect(
       runBoardCardState(makeDetail({ status: 'completed', base_branch: null }), 'review').label
     ).toBe('Ready to merge into the base branch')
+  })
+
+  it('counts skipped and cancelled tickets as processed, and names them in document order', () => {
+    const state = runBoardCardState(
+      makeDetail({ status: 'paused' }, [
+        { key: 'A1', status: 'cancelled', position: 4 },
+        { key: 'A2', status: 'merged', position: 0 },
+        { key: 'A3', status: 'skipped', position: 1 },
+        { key: 'A4', status: 'pending', position: 2 },
+        // Flagged: neither processed nor waiting to start
+        { key: 'A5', status: 'needs_attention', position: 3 },
+        // Not part of the run: counted nowhere
+        { key: 'A6', status: 'skipped', position: 5, selected: false }
+      ])
+    )
+
+    expect(state).toMatchObject({
+      merged: 1,
+      skipped: 2,
+      skippedKeys: ['A3', 'A1'],
+      processed: 3,
+      pending: 1,
+      total: 5
+    })
   })
 
   it('treats a completed run with skipped tickets as completed, not as one with issues', () => {
