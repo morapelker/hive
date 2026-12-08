@@ -337,10 +337,42 @@ export function NeedsYouSection({ run, items }: RunItemsProps): React.JSX.Elemen
 }
 
 // Every row is its own grid, so each track has a fixed or fractional size: an `auto` track would
-// size per row and the columns would stop lining up. The model track holds a badge, and on a
-// ticket that has not launched the one-tap models too, which wrap under it.
+// size per row and the columns would stop lining up. The tracks hold what has a known width: the
+// state dot, the key (as wide as the longest key of the run, `keyTrackStyle`), the model (a
+// badge, and on a ticket that has not launched the one-tap models too, which wrap under it), the
+// three verification chips and the row's actions. The title takes the rest.
+//
+// What a row says in words has no track, since a track cuts words short ("Document updated" in
+// 60px read "Docume…"): the status, its marks, the detail of the status and the branch are on a
+// second line under the title (`ROW_META_CLASS`), across every track from there to the end of
+// the row. A pill there is as wide as its label, a sentence wraps, and the branch sits at the end.
 const ROW_GRID_CLASS =
-  'grid grid-cols-[14px_48px_minmax(0,1.5fr)_140px_minmax(0,1fr)_210px_186px_minmax(0,0.7fr)_104px] items-center gap-2 px-3'
+  'grid grid-cols-[14px_var(--docflow-key-track,48px)_minmax(0,1fr)_210px_216px_104px] items-start gap-x-2 gap-y-1 px-3'
+
+// A cell of a row's first line: as tall as the tallest thing on it (a chip, an action), with its
+// own content centred, so that a title, a key and a badge read as one line whatever their size.
+const ROW_CELL_CLASS = 'flex min-h-6 min-w-0 items-center'
+
+// Under the title, from where it starts to the end of the row.
+const ROW_UNDER_TITLE_CLASS = 'col-start-3 col-end-[-1] min-w-0'
+
+const ROW_META_CLASS =
+  'flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-[11px] leading-snug'
+
+const KEY_TRACK_MIN_PX = 48
+// The advance of one character of a key (11px monospace), rounded up.
+const KEY_CHAR_PX = 7
+
+/**
+ * The key track, wide enough for the longest key of the run: a run made from a document has
+ * short ones (`A12`), one made from board tickets has the tickets' own (`SHOP-1204`), which a
+ * track of one fixed width cut short. Set once on the table, so every row lines up.
+ */
+function keyTrackStyle(items: readonly DocumentRunItem[]): React.CSSProperties {
+  const longest = items.reduce((length, item) => Math.max(length, item.key.length), 0)
+  const width = Math.max(KEY_TRACK_MIN_PX, Math.ceil(longest * KEY_CHAR_PX))
+  return { '--docflow-key-track': `${width}px` } as React.CSSProperties
+}
 
 const MODEL_TITLE = 'Change model and effort (until the ticket launches)'
 
@@ -414,7 +446,7 @@ export function RunItemsTable({ run, items }: RunItemsProps): React.JSX.Element 
   return (
     <section className="space-y-1.5" data-testid="docflow-items">
       <p className={SECTION_LABEL_CLASS}>Tickets</p>
-      <div className="rounded-[8px] border border-border">
+      <div className="rounded-[8px] border border-border" style={keyTrackStyle(items)}>
         <div
           className={cn(
             ROW_GRID_CLASS,
@@ -423,12 +455,9 @@ export function RunItemsTable({ run, items }: RunItemsProps): React.JSX.Element 
         >
           <span />
           <span>Task</span>
-          <span>Title</span>
-          <span>Status</span>
-          <span>Detail</span>
+          <span>Ticket</span>
           <span>Model</span>
           <span>Verify by</span>
-          <span>Branch</span>
           <span />
         </div>
         <div className="divide-y divide-border/60">
@@ -443,49 +472,51 @@ export function RunItemsTable({ run, items }: RunItemsProps): React.JSX.Element 
             const removable = changeable && removeItem !== null
             const editing = editable && editingItemId === item.id
             const addedMidRun = ticketRun && isAddedAfterLaunch(run, item)
-            return (
-              <div
-                key={item.id}
-                className={cn(ROW_GRID_CLASS, 'py-1.5 text-[12px]', !item.selected && 'opacity-50')}
-                data-testid={`docflow-row-${item.key}`}
-              >
-                <AgentStateDot state={status.dot} />
-                <span className="truncate font-mono text-[11px] text-muted-foreground">
-                  {item.key}
+            // A ticket that has not launched has more than a badge in its model track (the
+            // one-tap models), which makes the first line tall: what the row says in
+            // words then sits right under the title, in the title's track, rather than under all
+            // of that. It has no branch yet, and little to say.
+            const stacked = modelEditable.includes(item)
+            // A long title takes a second line before it is cut
+            const titleCell = (
+              <span className={ROW_CELL_CLASS}>
+                <span
+                  className="line-clamp-2 break-words font-medium leading-snug text-foreground"
+                  title={item.title}
+                >
+                  {item.title}
                 </span>
-                {addedMidRun ? (
-                  // Stacked: on one line the pill takes the column and leaves no room for the title.
-                  <span className="flex min-w-0 flex-col items-start gap-0.5">
-                    <span className="max-w-full truncate text-foreground" title={item.title}>
-                      {item.title}
-                    </span>
-                    <TonePill
-                      tone="info"
-                      className="shrink-0"
-                      title="Added to the run after it launched"
-                      testId={`docflow-row-added-${item.key}`}
-                    >
-                      added mid-run
-                    </TonePill>
-                  </span>
-                ) : (
-                  <span className="truncate text-foreground" title={item.title}>
-                    {item.title}
-                  </span>
-                )}
-                <span className="min-w-0">
+              </span>
+            )
+            // The second line: what the row says in words, none of it cut. The status and its
+            // marks first, then the detail of the status, which takes what is left and wraps,
+            // then the branch at the end (on a line of its own when there is no room).
+            const metaLine = (
+              <div className={cn(ROW_META_CLASS, !stacked && ROW_UNDER_TITLE_CLASS)}>
+                {/* A label too long for the line (a ticket that waits for many others) wraps
+                    inside its pill, which keeps the corners of a pill of one line */}
+                <TonePill
+                  tone={status.tone}
+                  className="max-w-full rounded-[10px]"
+                  title={status.label}
+                  testId={`docflow-row-status-${item.key}`}
+                >
+                  {status.label}
+                </TonePill>
+                {addedMidRun && (
                   <TonePill
-                    tone={status.tone}
-                    className="max-w-full"
-                    title={status.label}
-                    testId={`docflow-row-status-${item.key}`}
+                    tone="info"
+                    className="shrink-0"
+                    title="Added to the run after it launched"
+                    testId={`docflow-row-added-${item.key}`}
                   >
-                    <span className="truncate">{status.label}</span>
+                    added mid-run
                   </TonePill>
-                </span>
+                )}
                 <span
                   className={cn(
-                    'truncate',
+                    'line-clamp-3 min-w-0 flex-1 break-words',
+                    detail.text ? 'basis-48' : 'basis-0',
                     detail.tone === 'warning'
                       ? 'text-amber-600 dark:text-amber-400'
                       : 'text-muted-foreground'
@@ -495,20 +526,62 @@ export function RunItemsTable({ run, items }: RunItemsProps): React.JSX.Element 
                 >
                   {detail.text}
                 </span>
-                <ModelCell
-                  run={run}
-                  item={item}
-                  editable={modelEditable.includes(item)}
-                  others={modelEditable.filter(
-                    (other) =>
-                      other.id !== item.id &&
-                      !sameLaunchConfig(other.launch_config, item.launch_config)
+                {/* A connection run names the branch in every member in the tooltip */}
+                <span
+                  className="ml-auto inline-flex min-w-0 max-w-full items-baseline gap-1 text-muted-foreground"
+                  title={describeItemBranches(run, item) ?? item.branch_name ?? undefined}
+                  data-testid={`docflow-row-branch-${item.key}`}
+                >
+                  {item.branch_name && (
+                    <>
+                      <GitBranch className="h-3 w-3 shrink-0 translate-y-0.5" />
+                      <span className="min-w-0 break-all font-mono">{item.branch_name}</span>
+                    </>
                   )}
-                  quickChoices={quickChoices}
-                  actions={actions}
-                  onPickingChange={setItemPicking}
-                />
-                <span className="flex min-w-0 overflow-hidden">
+                </span>
+              </div>
+            )
+            return (
+              <div
+                key={item.id}
+                className={cn(ROW_GRID_CLASS, 'py-1.5 text-[12px]', !item.selected && 'opacity-50')}
+                data-testid={`docflow-row-${item.key}`}
+              >
+                <span className={ROW_CELL_CLASS}>
+                  <AgentStateDot state={status.dot} />
+                </span>
+                <span
+                  className={cn(
+                    ROW_CELL_CLASS,
+                    'whitespace-nowrap font-mono text-[11px] text-muted-foreground'
+                  )}
+                >
+                  {item.key}
+                </span>
+                {stacked ? (
+                  <div className="flex min-w-0 flex-col gap-1">
+                    {titleCell}
+                    {metaLine}
+                  </div>
+                ) : (
+                  titleCell
+                )}
+                <span className={ROW_CELL_CLASS}>
+                  <ModelCell
+                    run={run}
+                    item={item}
+                    editable={stacked}
+                    others={modelEditable.filter(
+                      (other) =>
+                        other.id !== item.id &&
+                        !sameLaunchConfig(other.launch_config, item.launch_config)
+                    )}
+                    quickChoices={quickChoices}
+                    actions={actions}
+                    onPickingChange={setItemPicking}
+                  />
+                </span>
+                <span className={ROW_CELL_CLASS}>
                   {/* Still open while the ticket waits its turn; fixed once its brief was sent. */}
                   <VerificationChips
                     itemKey={item.key}
@@ -519,23 +592,13 @@ export function RunItemsTable({ run, items }: RunItemsProps): React.JSX.Element 
                     testIdPrefix="docflow-row-verify"
                   />
                 </span>
-                {/* A connection run names the branch in every member in the tooltip */}
-                <span
-                  className="flex min-w-0 items-center gap-1 text-muted-foreground"
-                  title={describeItemBranches(run, item) ?? item.branch_name ?? undefined}
-                  data-testid={`docflow-row-branch-${item.key}`}
-                >
-                  {item.branch_name && (
-                    <>
-                      <GitBranch className="h-3 w-3 shrink-0" />
-                      <span className="truncate font-mono text-[11px]">{item.branch_name}</span>
-                    </>
-                  )}
-                </span>
                 {/* A run made from board tickets may need more buttons than the track holds
                     (a failed launch: Retry, Mark done, Skip, Edit, Remove): they wrap */}
                 <span
-                  className={cn('flex items-center justify-end gap-0.5', ticketRun && 'flex-wrap')}
+                  className={cn(
+                    'flex min-h-6 items-center justify-end gap-0.5',
+                    ticketRun && 'flex-wrap'
+                  )}
                 >
                   {itemSessionTarget(run, item) && (
                     <RowAction
@@ -627,6 +690,7 @@ export function RunItemsTable({ run, items }: RunItemsProps): React.JSX.Element 
                     </RowAction>
                   )}
                 </span>
+                {!stacked && metaLine}
                 {/* Under the row, across every column */}
                 {editing && <TicketRunItemPanel run={run} item={item} items={items} />}
               </div>
@@ -690,7 +754,7 @@ function TicketRunItemPanel({
 }): React.JSX.Element {
   return (
     <div
-      className="col-span-full -mx-3 -mb-1.5 space-y-3 bg-muted/20 py-3 pl-[90px] pr-3"
+      className="col-span-full -mx-3 -mb-1.5 mt-1 space-y-3 bg-muted/20 py-3 pl-[calc(var(--docflow-key-track,48px)+42px)] pr-3"
       data-testid={`docflow-item-editor-${item.key}`}
     >
       <RunItemDependencyEditor run={run} item={item} items={items} />

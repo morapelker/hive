@@ -1066,6 +1066,93 @@ describe('DocumentRunDashboard — tickets', () => {
     expect(screen.getByTestId('docflow-row-status-A2')).toHaveTextContent('Merged')
   })
 
+  // What a row says in words had a track each, which cut it short ("Document updated" read
+  // "Docume…"). They are on one line under the title now, where nothing clips them.
+  it('says the status, its detail and the branch in full on a line under the title', async () => {
+    const branch = 'doc-checkout-redesign/a1-order-confirmation-email-with-the-new-receipt'
+    await renderDashboard(
+      makeDetail(LAUNCHED, [
+        {
+          key: 'A1',
+          status: 'merged',
+          document_update_status: 'done',
+          branch_name: branch,
+          session_id: 'session-A1',
+          worktree_id: 'wt-A1'
+        },
+        { key: 'A2', status: 'merged', document_update_status: 'queued' }
+      ])
+    )
+
+    const row = screen.getByTestId('docflow-row-A1')
+    const status = within(row).getByTestId('docflow-row-status-A1')
+    const detail = within(row).getByTestId('docflow-row-detail-A1')
+    const branchCell = within(row).getByTestId('docflow-row-branch-A1')
+    expect(status).toHaveTextContent(/^Merged$/)
+    expect(detail).toHaveTextContent(/^Document updated$/)
+    expect(branchCell).toHaveTextContent(branch)
+    expect(screen.getByTestId('docflow-row-status-A2')).toHaveTextContent(
+      /^Waiting in document edit queue$/
+    )
+
+    // One line of the row, from the title's track to the row's end, that wraps
+    const line = status.parentElement as HTMLElement
+    expect(detail.parentElement).toBe(line)
+    expect(branchCell.parentElement).toBe(line)
+    expect(line.parentElement).toBe(row)
+    expect(line.className).toContain('col-start-3')
+    expect(line.className).toContain('col-end-[-1]')
+    expect(line.className).toContain('flex-wrap')
+    // Nothing on it is cut to one line, the pill of the status least of all
+    for (const cell of [line, status, detail, branchCell]) {
+      expect(cell.className).not.toMatch(/\btruncate\b|overflow-hidden|whitespace-nowrap/)
+      expect(cell.querySelector('.truncate')).toBeNull()
+    }
+    // The table has no track for them any more
+    const header = within(screen.getByTestId('docflow-items')).getByText('Verify by')
+      .parentElement as HTMLElement
+    expect(header).toHaveTextContent(/^TaskTicketModelVerify by$/)
+  })
+
+  it('makes the key track as wide as the longest key of the run', async () => {
+    await renderDashboard(makeDetail(LAUNCHED, [{ key: 'A1' }, { key: 'A2' }]))
+    const track = (): string =>
+      (
+        screen.getByTestId('docflow-row-A1').parentElement?.parentElement as HTMLElement
+      ).style.getPropertyValue('--docflow-key-track')
+    expect(track()).toBe('48px')
+    cleanup()
+
+    // The keys of board tickets are longer than a document's, and were cut to the same 48px
+    await renderDashboard(makeDetail(LAUNCHED, [{ key: 'A1' }, { key: 'SHOP-1204' }]))
+    expect(track()).toBe('63px')
+    expect(screen.getByTestId('docflow-row-A1').className).toContain(
+      'var(--docflow-key-track,48px)'
+    )
+  })
+
+  it('keeps the words of a ticket that has not launched right under its title', async () => {
+    await renderDashboard(
+      makeDetail(LAUNCHED, [
+        { key: 'A1', status: 'running', session_id: 'session-A1', worktree_id: 'wt-A1' },
+        { key: 'A2', depends_on: ['A1'] }
+      ])
+    )
+
+    // Its model track holds more than a badge, and makes the first line tall: the status is
+    // in the title's own cell, not under all of that
+    const row = screen.getByTestId('docflow-row-A2')
+    const line = within(row).getByTestId('docflow-row-status-A2').parentElement as HTMLElement
+    expect(line.parentElement).not.toBe(row)
+    expect(line.parentElement).toHaveTextContent(/^Task A2Waiting for A1$/)
+    expect(line.className).not.toContain('col-start-3')
+    // A launched ticket has one line of its own for them
+    const launched = screen.getByTestId('docflow-row-A1')
+    expect(within(launched).getByTestId('docflow-row-status-A1').parentElement?.parentElement).toBe(
+      launched
+    )
+  })
+
   it('shows detail, branch and row actions that fit the ticket state', async () => {
     await renderDashboard(
       makeDetail(LAUNCHED, [
