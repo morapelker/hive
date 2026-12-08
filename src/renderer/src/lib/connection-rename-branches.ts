@@ -41,8 +41,9 @@ export interface ConnectionBranchTarget {
   /** The branch the worktree is on now. */
   branch: string
   /**
-   * The branch is on the remote under its own name, or has a pull request attached. The rename
-   * does not reach either: the remote branch and the pull request keep the old name.
+   * The branch is on a remote under its own name, whether the local branch tracks it or not, or
+   * has a pull request attached. The rename does not reach either: the remote branch and the
+   * pull request keep the old name.
    */
   pushed: boolean
 }
@@ -72,6 +73,22 @@ function isOwnRemoteBranch(tracking: string | null | undefined, branch: string):
   if (!tracking) return false
   const slash = tracking.indexOf('/')
   return slash >= 0 && tracking.slice(slash + 1) === branch
+}
+
+/**
+ * A remote has a branch of this name, going by the repository's remote-tracking refs (what the
+ * last fetch or push left: nothing is fetched here). Covers a branch pushed without an upstream
+ * (`git push origin feature`), which the branch's own tracking does not show. False when the
+ * branches cannot be listed.
+ */
+async function isOnRemote(worktreePath: string, branch: string): Promise<boolean> {
+  try {
+    const result = await gitApi.listBranchesWithStatus(worktreePath)
+    if (!result?.success) return false
+    return result.branches.some((b) => b.isRemote && isOwnRemoteBranch(b.name, branch))
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -141,7 +158,10 @@ export async function planConnectionBranchRename(
       projectName: member.project_name,
       projectPath: project.path,
       branch,
-      pushed: isOwnRemoteBranch(tracking, branch) || worktree.github_pr_number != null
+      pushed:
+        isOwnRemoteBranch(tracking, branch) ||
+        worktree.github_pr_number != null ||
+        (await isOnRemote(member.worktree_path, branch))
     })
   }
 

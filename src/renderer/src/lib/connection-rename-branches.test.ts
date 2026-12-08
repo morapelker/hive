@@ -59,6 +59,8 @@ describe('connection branch rename', () => {
   let branchInfo: Map<string, { name: string; tracking: string | null }>
   /** `${projectPath}:${branch}` of every branch that exists. */
   let existingBranches: Set<string>
+  /** worktree path → the branches `gitOps.listBranchesWithStatus` lists for it. */
+  let listedBranches: Map<string, { name: string; isRemote: boolean }[]>
   /** worktree id → the error its rename fails with. */
   let renameFailures: Map<string, string>
 
@@ -67,6 +69,7 @@ describe('connection branch rename', () => {
   beforeEach(() => {
     branchInfo = new Map()
     existingBranches = new Set()
+    listedBranches = new Map()
     renameFailures = new Map()
     request = vi.fn(async (method: string, params?: unknown): Promise<unknown> => {
       if (method === 'gitOps.getBranchInfo') {
@@ -75,6 +78,15 @@ describe('connection branch rename', () => {
         return info
           ? { success: true, branch: { ...info, ahead: 0, behind: 0 } }
           : { success: false, error: 'not a repository' }
+      }
+      if (method === 'gitOps.listBranchesWithStatus') {
+        const { projectPath } = params as { projectPath: string }
+        const listed = listedBranches.get(projectPath)
+        if (!listed) return { success: false, branches: [], error: 'not a repository' }
+        return {
+          success: true,
+          branches: listed.map((branch) => ({ ...branch, isCheckedOut: false }))
+        }
       }
       if (method === 'worktreeOps.branchExists') {
         const { projectPath, branchName } = params as { projectPath: string; branchName: string }
@@ -372,6 +384,46 @@ describe('connection branch rename', () => {
       ])
       const withPr = await planConnectionBranchRename(connection)
       expect(withPr.ok && withPr.targets[1].pushed).toBe(true)
+    })
+
+    it('marks a branch pushed when a remote has it, though the branch tracks nothing', async () => {
+      // Pushed with `git push origin feature/x`: no upstream was set
+      branchInfo.set('/tmp/worktree-1', { name: 'feature/x', tracking: null })
+      listedBranches.set('/tmp/worktree-1', [
+        { name: 'feature/x', isRemote: false },
+        { name: 'origin/main', isRemote: true },
+        { name: 'origin/feature/x', isRemote: true }
+      ])
+      // The remote has other branches, one of them only starting with the name: not pushed
+      branchInfo.set('/tmp/worktree-2', { name: 'pug', tracking: null })
+      listedBranches.set('/tmp/worktree-2', [
+        { name: 'pug', isRemote: false },
+        { name: 'origin/main', isRemote: true },
+        { name: 'origin/pug-2', isRemote: true },
+        { name: 'origin/team/pug', isRemote: true }
+      ])
+
+      const plan = await planConnectionBranchRename(connection)
+
+      expect(plan.ok && plan.targets.map((t) => [t.projectName, t.pushed])).toEqual([
+        ['Project 1', true],
+        ['Project 2', false]
+      ])
+    })
+
+    it('does not count a local branch of the name, and not pushed when the branches cannot be listed', async () => {
+      // A local branch that only looks like a remote one
+      branchInfo.set('/tmp/worktree-1', { name: 'corgi', tracking: null })
+      listedBranches.set('/tmp/worktree-1', [
+        { name: 'corgi', isRemote: false },
+        { name: 'origin/corgi', isRemote: false }
+      ])
+      // worktree-2: its branches cannot be listed
+      branchInfo.set('/tmp/worktree-2', { name: 'pug', tracking: null })
+
+      const plan = await planConnectionBranchRename(connection)
+
+      expect(plan.ok && plan.targets.map((t) => t.pushed)).toEqual([false, false])
     })
 
     it('loads the worktrees of a project the store does not have yet', async () => {
