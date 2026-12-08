@@ -1101,6 +1101,242 @@ describe('createConnectionFromProjects', () => {
     })
   })
 
+  describe('worktreeName', () => {
+    /** Every create names its worktree as asked, unless `suffixedIn` says the name was taken. */
+    const namedCreates =
+      (suffixedIn?: string) =>
+      async (method: string, params?: unknown): Promise<unknown> => {
+        if (method === 'worktreeOps.branchExists') return false
+        if (method === 'worktreeOps.create') {
+          const { projectId, nameHint } = params as { projectId: string; nameHint?: string }
+          const branchName = projectId === suffixedIn ? `${nameHint}-2` : nameHint
+          return {
+            success: true,
+            worktree: { ...worktreeFor(projectId), name: branchName, branch_name: branchName }
+          }
+        }
+        return happyPath(method, params)
+      }
+
+    it('names the new worktree of every project the same', async () => {
+      request.mockImplementation(namedCreates())
+
+      const result = await createConnectionFromProjects(projects, {
+        worktreeName: '  Checkout Flow  '
+      })
+
+      expect(result).toMatchObject({ ok: true, connectionId: 'connection-created' })
+      expect(callsTo(request, 'worktreeOps.branchExists')).toEqual([
+        { projectPath: '/tmp/project-1', branchName: 'checkout-flow' },
+        { projectPath: '/tmp/project-2', branchName: 'checkout-flow' }
+      ])
+      expect(callsTo(request, 'worktreeOps.create')).toEqual([
+        {
+          projectId: 'project-1',
+          projectPath: '/tmp/project-1',
+          projectName: 'Project 1',
+          nameHint: 'checkout-flow'
+        },
+        {
+          projectId: 'project-2',
+          projectPath: '/tmp/project-2',
+          projectName: 'Project 2',
+          nameHint: 'checkout-flow'
+        }
+      ])
+    })
+
+    it('creates and pulls nothing when a project already has a branch of that name', async () => {
+      request.mockImplementation(async (method: string, params?: unknown) => {
+        if (method === 'worktreeOps.branchExists') return true
+        return happyPath(method, params)
+      })
+
+      const result = await createConnectionFromProjects(projects, {
+        worktreeName: 'checkout-flow',
+        autoPull: true
+      })
+
+      expect(result).toEqual({
+        ok: false,
+        error:
+          '"Project 1" already has a branch named "checkout-flow".\n' +
+          '"Project 2" already has a branch named "checkout-flow".'
+      })
+      expect(callsTo(request, 'gitOps.getBranchInfo')).toEqual([])
+      expect(callsTo(request, 'worktreeOps.create')).toEqual([])
+      expect(callsTo(request, 'connectionOps.create')).toEqual([])
+    })
+
+    it('names only the projects where the name is taken', async () => {
+      request.mockImplementation(async (method: string, params?: unknown) => {
+        if (method === 'worktreeOps.branchExists') {
+          return (params as { projectPath: string }).projectPath === '/tmp/project-2'
+        }
+        return happyPath(method, params)
+      })
+
+      const result = await createConnectionFromProjects(projects, {
+        worktreeName: 'checkout-flow'
+      })
+
+      expect(result).toEqual({
+        ok: false,
+        error: '"Project 2" already has a branch named "checkout-flow".'
+      })
+      expect(callsTo(request, 'worktreeOps.create')).toEqual([])
+    })
+
+    it('rolls everything back when a create comes back under another name', async () => {
+      request.mockImplementation(namedCreates('project-2'))
+
+      const result = await createConnectionFromProjects(projects, {
+        worktreeName: 'checkout-flow'
+      })
+
+      expect(result).toEqual({
+        ok: false,
+        error:
+          'Failed to create worktree in "Project 2": the name "checkout-flow" is already taken there'
+      })
+      // archive: the branches this attempt created go with their worktrees.
+      expect(callsTo(request, 'worktreeOps.delete')).toEqual([
+        expect.objectContaining({
+          worktreeId: 'worktree-project-1',
+          branchName: 'checkout-flow',
+          archive: true
+        }),
+        expect.objectContaining({
+          worktreeId: 'worktree-project-2',
+          branchName: 'checkout-flow-2',
+          archive: true
+        })
+      ])
+      expect(callsTo(request, 'connectionOps.create')).toEqual([])
+      expect(worktreeStoreMocks.fireSetupScript).not.toHaveBeenCalled()
+    })
+
+    // A rollback that kept the branches would leave the name taken in every project, and the
+    // name check would refuse each retry.
+    it('can be retried under the same name after a failed attempt', async () => {
+      // Branches per project path, as the backend would have them.
+      const branches = new Map<string, Set<string>>()
+      const branchesOf = (projectPath: string): Set<string> => {
+        if (!branches.has(projectPath)) branches.set(projectPath, new Set())
+        return branches.get(projectPath)!
+      }
+      let connectionAttempts = 0
+      request.mockImplementation(async (method: string, params?: unknown) => {
+        if (method === 'worktreeOps.branchExists') {
+          const { projectPath, branchName } = params as { projectPath: string; branchName: string }
+          return branchesOf(projectPath).has(branchName)
+        }
+        if (method === 'worktreeOps.create') {
+          const { projectId, projectPath, nameHint } = params as {
+            projectId: string
+            projectPath: string
+            nameHint: string
+          }
+          branchesOf(projectPath).add(nameHint)
+          return {
+            success: true,
+            worktree: { ...worktreeFor(projectId), name: nameHint, branch_name: nameHint }
+          }
+        }
+        if (method === 'worktreeOps.delete') {
+          const { projectPath, branchName, archive } = params as {
+            projectPath: string
+            branchName: string
+            archive: boolean
+          }
+          // Only an archive deletes the branch along with the worktree.
+          if (archive) branchesOf(projectPath).delete(branchName)
+          return { success: true }
+        }
+        if (method === 'connectionOps.create' && connectionAttempts++ === 0) {
+          return { success: false, error: 'disk full' }
+        }
+        return happyPath(method, params)
+      })
+
+      const failed = await createConnectionFromProjects(projects, { worktreeName: 'checkout-flow' })
+      expect(failed).toEqual({ ok: false, error: 'Failed to create connection: disk full' })
+      expect(branchesOf('/tmp/project-1').size).toBe(0)
+      expect(branchesOf('/tmp/project-2').size).toBe(0)
+
+      const retried = await createConnectionFromProjects(projects, {
+        worktreeName: 'checkout-flow'
+      })
+      expect(retried).toMatchObject({ ok: true, connectionId: 'connection-created' })
+      expect(callsTo(request, 'worktreeOps.create')).toHaveLength(4)
+    })
+
+    it('keeps the branches of a rolled-back attempt that had no shared name', async () => {
+      request.mockImplementation(async (method: string, params?: unknown) => {
+        if (method === 'connectionOps.create') return { success: false, error: 'disk full' }
+        return happyPath(method, params)
+      })
+
+      const result = await createConnectionFromProjects(projects)
+
+      expect(result).toMatchObject({ ok: false })
+      expect(callsTo(request, 'worktreeOps.delete')).toEqual([
+        expect.objectContaining({ worktreeId: 'worktree-project-1', archive: false }),
+        expect.objectContaining({ worktreeId: 'worktree-project-2', archive: false })
+      ])
+    })
+
+    it('still creates when the name check itself fails', async () => {
+      request.mockImplementation(async (method: string, params?: unknown) => {
+        if (method === 'worktreeOps.branchExists') throw new Error('relay offline')
+        return namedCreates()(method, params)
+      })
+
+      const result = await createConnectionFromProjects(projects, {
+        worktreeName: 'checkout-flow'
+      })
+
+      expect(result).toMatchObject({ ok: true })
+      expect(callsTo(request, 'worktreeOps.create')).toHaveLength(2)
+    })
+
+    it('leaves a project on its base branch out of the name', async () => {
+      worktreeStoreMocks.defaultWorktrees.set('project-1', { id: 'base-project-1', is_default: true })
+      request.mockImplementation(namedCreates())
+
+      const result = await createConnectionFromProjects(
+        [{ ...projects[0], useBase: true }, projects[1]],
+        { worktreeName: 'checkout-flow' }
+      )
+
+      expect(result).toMatchObject({ ok: true })
+      expect(callsTo(request, 'worktreeOps.branchExists')).toEqual([
+        { projectPath: '/tmp/project-2', branchName: 'checkout-flow' }
+      ])
+      expect(callsTo(request, 'worktreeOps.create')).toEqual([
+        expect.objectContaining({ projectId: 'project-2', nameHint: 'checkout-flow' })
+      ])
+    })
+
+    it('refuses a name with nothing usable in it, before any RPC call', async () => {
+      const result = await createConnectionFromProjects(projects, { worktreeName: ' /// ' })
+
+      expect(result).toEqual({ ok: false, error: '"///" cannot be used as a worktree name.' })
+      expect(request).not.toHaveBeenCalled()
+    })
+
+    it.each(['', '   ', null, undefined])('keeps the breed names for a blank name (%j)', async (name) => {
+      const result = await createConnectionFromProjects(projects, { worktreeName: name })
+
+      expect(result).toMatchObject({ ok: true })
+      expect(callsTo(request, 'worktreeOps.branchExists')).toEqual([])
+      expect(callsTo(request, 'worktreeOps.create')).toEqual([
+        { projectId: 'project-1', projectPath: '/tmp/project-1', projectName: 'Project 1' },
+        { projectId: 'project-2', projectPath: '/tmp/project-2', projectName: 'Project 2' }
+      ])
+    })
+  })
+
   describe('saveAsProject', () => {
     it('saves the connection as a project and reports the new project id', async () => {
       const result = await createConnectionFromProjects(projects, { saveAsProject: true })

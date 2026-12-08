@@ -177,7 +177,7 @@ export class GitService {
   async createWorktree(
     projectName: string,
     breedType: BreedType = 'dogs',
-    options?: { autoPull?: boolean; worktreeCreateScript?: string | null }
+    options?: { autoPull?: boolean; nameHint?: string; worktreeCreateScript?: string | null }
   ): Promise<CreateWorktreeResult> {
     void this.ensureWorktreesDir
     return gitEffectService.createWorktree(this.repoPath, projectName, breedType, options)

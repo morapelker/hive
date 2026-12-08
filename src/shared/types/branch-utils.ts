@@ -22,6 +22,31 @@ export function canonicalizeTicketTitle(title: string): string {
     .replace(/-+$/, '') // strip trailing dashes after truncation
 }
 
+/**
+ * A worktree name as it is being typed: the same characters canonicalizeTicketTitle keeps (the
+ * name is also the worktree folder name), with room for a longer, hand-written branch name. A
+ * trailing dash or dot stays, so the next character can be typed after it.
+ */
+export function sanitizeWorktreeNameInput(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-') // spaces and underscores → dashes
+    .replace(/[^a-z0-9\-.]/g, '') // remove chars unsafe for worktree folder names
+    .replace(/-{2,}/g, '-') // collapse consecutive dashes
+    .replace(/\.{2,}/g, '.') // ".." is not allowed in a branch name
+    .replace(/^[-.]+/, '') // a branch name cannot start with a dash or a dot
+    .slice(0, 50)
+}
+
+/**
+ * The worktree name a typed value stands for; empty when nothing usable was typed. Drops what
+ * a branch name cannot end with: dashes and dots are left over from typing, and git refuses
+ * a name that ends in ".lock".
+ */
+export function canonicalizeWorktreeName(value: string): string {
+  return sanitizeWorktreeNameInput(value).replace(/(?:[-.]|\.lock)+$/, '')
+}
+
 const MODEL_SLUG_CAP = 16
 
 /**

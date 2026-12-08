@@ -114,6 +114,59 @@ describe('GitLive', () => {
     }
   })
 
+  describe('create nameHint', () => {
+    const create = (nameHint?: string) =>
+      runGit(
+        Effect.flatMap(Git, (git) =>
+          git.worktree.create(repoPath, 'project', 'dogs', {
+            autoPull: false,
+            ...(nameHint ? { nameHint } : {})
+          })
+        )
+      )
+
+    it('names the branch and the worktree folder as asked, cut from the current branch', async () => {
+      const result = await create('checkout-flow')
+
+      expect(Either.isRight(result)).toBe(true)
+      if (Either.isRight(result)) {
+        expect(result.right).toMatchObject({
+          success: true,
+          name: 'checkout-flow',
+          branchName: 'checkout-flow',
+          path: join(resolveGitWorktreesDir('project', homePath), 'project--checkout-flow')
+        })
+        const worktree = simpleGit(result.right.path!)
+        expect((await worktree.branch()).current).toBe('checkout-flow')
+        expect((await worktree.revparse(['HEAD'])).trim()).toBe(
+          (await simpleGit(repoPath).revparse(['HEAD'])).trim()
+        )
+      }
+    })
+
+    it('suffixes a name that is already a branch', async () => {
+      await simpleGit(repoPath).branch(['checkout-flow'])
+
+      const result = await create('checkout-flow')
+
+      expect(Either.isRight(result)).toBe(true)
+      if (Either.isRight(result)) {
+        expect(result.right).toMatchObject({ success: true, branchName: 'checkout-flow-2' })
+      }
+    })
+
+    it('still picks a breed name when no name is asked for', async () => {
+      const result = await create()
+
+      expect(Either.isRight(result)).toBe(true)
+      if (Either.isRight(result)) {
+        expect(result.right.success).toBe(true)
+        expect(result.right.branchName).toBeTruthy()
+        expect(existsSync(result.right.path!)).toBe(true)
+      }
+    })
+  })
+
   describe('createFromBranch auto-pull', () => {
     const createFromBranch = (branch: string, autoPull?: boolean) =>
       runGit(

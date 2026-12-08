@@ -17,6 +17,7 @@ import { connectionApi } from '@/api/connection-api'
 import { gitApi } from '@/api/git-api'
 import { worktreeApi } from '@/api/worktree-api'
 import type { ConnectionWithMembers } from '@shared/types/connection'
+import { canonicalizeWorktreeName } from '@shared/types/branch-utils'
 
 export interface ConnectionProjectInput {
   id: string
@@ -56,6 +57,15 @@ export interface CreateConnectionFromProjectsOptions {
    * be fast-forwarded is no reason not to connect it as it is.
    */
   autoPull?: boolean
+  /**
+   * One branch name for the new worktree of every project, in place of a breed name each. The
+   * New Connection dialog passes its "worktree name" field. Null/blank keeps the breed names.
+   *
+   * The name is used in every project or in none: a project that already has a branch of that
+   * name stops everything before anything is pulled or created, and the result names each such
+   * project. A `useBase` project gets no worktree, so the name does not concern it.
+   */
+  worktreeName?: string | null
   /**
    * Told about every step as it starts and ends, so a caller can show what is being done:
    * one `base` step per `useBase` project, then for the others, with `autoPull: true`, one
@@ -197,6 +207,10 @@ export async function createConnectionFromProjects(
   if (projects.length < 2) {
     return { ok: false, error: 'A connection needs at least 2 different projects.' }
   }
+  const worktreeName = canonicalizeWorktreeName(opts.worktreeName ?? '')
+  if (opts.worktreeName?.trim() && !worktreeName) {
+    return { ok: false, error: `"${opts.worktreeName.trim()}" cannot be used as a worktree name.` }
+  }
 
   // Dynamic import avoids a store cycle; fireSetupScript is a module-level export.
   const { useWorktreeStore, fireSetupScript } = await import('@/stores/useWorktreeStore')
@@ -209,7 +223,10 @@ export async function createConnectionFromProjects(
   // default worktrees of the `useBase` projects.
   const memberWorktreeIds: string[] = []
 
-  // Best-effort rollback of every already-created worktree (per-item try/catch).
+  // Best-effort rollback of every already-created worktree (per-item try/catch). A worktree
+  // that was given the shared name takes its branch with it: left behind, the branch would
+  // make the name look taken and every retry would be refused. Each of these branches was
+  // created by this attempt, so none that existed before is deleted.
   const rollback = async (): Promise<void> => {
     for (const { project, worktree } of created) {
       try {
@@ -218,7 +235,7 @@ export async function createConnectionFromProjects(
           worktreePath: worktree.path,
           branchName: worktree.branch_name,
           projectPath: project.path,
-          archive: false
+          archive: Boolean(worktreeName)
         })
         if (deleteResult.success) {
           useWorktreeStore.getState().removeWorktreeFromProject(project.id, worktree.id)
@@ -264,6 +281,28 @@ export async function createConnectionFromProjects(
   }
   const worktreeProjects = projects.filter((project) => !baseWorktreeIds.has(project.id))
 
+  // The shared worktree name, checked in every project before anything is pulled or created:
+  // the create itself would suffix a name that is taken, and the worktrees would no longer
+  // share one.
+  if (worktreeName) {
+    const taken = await Promise.all(
+      worktreeProjects.map(async (project) => {
+        try {
+          return (await worktreeApi.branchExists(project.path, worktreeName)) ? project : null
+        } catch {
+          // Unknown is not taken: the create below still refuses a name it cannot use as given.
+          return null
+        }
+      })
+    )
+    const failures = taken.flatMap((project) =>
+      project ? [`"${project.name}" already has a branch named "${worktreeName}".`] : []
+    )
+    if (failures.length > 0) {
+      return { ok: false, error: failures.join('\n') }
+    }
+  }
+
   // Every pull before the first worktree: a branch that cannot be brought up to date is found
   // out while there is still nothing to roll back. The projects are separate repositories, so
   // they pull side by side, and each one is waited for even after another has failed, so that
@@ -301,7 +340,8 @@ export async function createConnectionFromProjects(
         projectName: project.name,
         // An explicit answer was acted on above (pulled, or told not to), so the create itself
         // never pulls; left out, the setting decides inside it.
-        ...(opts.autoPull === undefined ? {} : { autoPull: false })
+        ...(opts.autoPull === undefined ? {} : { autoPull: false }),
+        ...(worktreeName ? { nameHint: worktreeName } : {})
       })
     } catch (error) {
       result = { success: false, error: error instanceof Error ? error.message : String(error) }
@@ -318,6 +358,14 @@ export async function createConnectionFromProjects(
     // the new worktree and closes open file tabs.
     useWorktreeStore.getState().addWorktreeToProject(project.id, result.worktree)
     created.push({ project, worktree: result.worktree })
+    // The create suffixes a name it finds taken (a leftover folder is one the check above
+    // cannot see). A worktree under another name is not the one that was asked for.
+    if (worktreeName && result.worktree.branch_name !== worktreeName) {
+      const error = `the name "${worktreeName}" is already taken there`
+      report(project, 'worktree', 'failed', error)
+      await rollback()
+      return { ok: false, error: `Failed to create worktree in "${project.name}": ${error}` }
+    }
     memberWorktreeIds.push(result.worktree.id)
     report(project, 'worktree', 'done')
   }

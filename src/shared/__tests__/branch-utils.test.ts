@@ -1,5 +1,68 @@
 import { describe, expect, it } from 'vitest'
-import { canonicalizeModelSlug, normalizeFilename } from '../types/branch-utils'
+import {
+  canonicalizeModelSlug,
+  canonicalizeWorktreeName,
+  normalizeFilename,
+  sanitizeWorktreeNameInput
+} from '../types/branch-utils'
+
+describe('sanitizeWorktreeNameInput', () => {
+  it('lowercases and turns spaces and underscores into dashes', () => {
+    expect(sanitizeWorktreeNameInput('VLC-123 Checkout_flow')).toBe('vlc-123-checkout-flow')
+  })
+
+  it('drops characters that are unsafe in a branch or folder name', () => {
+    expect(sanitizeWorktreeNameInput('feature/login (v2)!')).toBe('featurelogin-v2')
+    expect(sanitizeWorktreeNameInput('a~b^c:d?e*f[g\\h')).toBe('abcdefgh')
+  })
+
+  it('collapses repeated dashes and dots', () => {
+    expect(sanitizeWorktreeNameInput('a  --  b')).toBe('a-b')
+    expect(sanitizeWorktreeNameInput('v1..2')).toBe('v1.2')
+  })
+
+  it('never starts with a dash or a dot', () => {
+    expect(sanitizeWorktreeNameInput('--.fix')).toBe('fix')
+  })
+
+  it('keeps a trailing dash or dot so typing can go on', () => {
+    expect(sanitizeWorktreeNameInput('fix ')).toBe('fix-')
+    expect(sanitizeWorktreeNameInput('v1.')).toBe('v1.')
+  })
+
+  it('caps the length at 50 characters', () => {
+    expect(sanitizeWorktreeNameInput('a'.repeat(80))).toHaveLength(50)
+  })
+})
+
+describe('canonicalizeWorktreeName', () => {
+  it('strips what a finished name cannot end with', () => {
+    expect(canonicalizeWorktreeName('  Checkout Flow  ')).toBe('checkout-flow')
+    expect(canonicalizeWorktreeName('v1.')).toBe('v1')
+  })
+
+  // git check-ref-format refuses a branch name that ends in ".lock".
+  it('drops a ".lock" ending, which git refuses', () => {
+    expect(canonicalizeWorktreeName('checkout.lock')).toBe('checkout')
+    expect(canonicalizeWorktreeName('Checkout.LOCK')).toBe('checkout')
+    expect(canonicalizeWorktreeName('checkout.lock.lock-')).toBe('checkout')
+    expect(canonicalizeWorktreeName('checkout.lock.')).toBe('checkout')
+  })
+
+  it('keeps "lock" where git allows it', () => {
+    expect(canonicalizeWorktreeName('lock')).toBe('lock')
+    expect(canonicalizeWorktreeName('.lock')).toBe('lock')
+    expect(canonicalizeWorktreeName('checkout-lock')).toBe('checkout-lock')
+    expect(canonicalizeWorktreeName('checkout.lockfile')).toBe('checkout.lockfile')
+    expect(canonicalizeWorktreeName('a.lock.b')).toBe('a.lock.b')
+  })
+
+  it('is empty when nothing usable was typed', () => {
+    expect(canonicalizeWorktreeName('')).toBe('')
+    expect(canonicalizeWorktreeName(' /// ')).toBe('')
+    expect(canonicalizeWorktreeName('--..')).toBe('')
+  })
+})
 
 describe('normalizeFilename', () => {
   it('converts spaces to underscores', () => {

@@ -46,7 +46,7 @@ export class Git extends Context.Tag('GitIsland/Git')<
         repoPath: string,
         projectName: string,
         breedType?: BreedType,
-        options?: { autoPull?: boolean; worktreeCreateScript?: string | null }
+        options?: { autoPull?: boolean; nameHint?: string; worktreeCreateScript?: string | null }
       ) => Eff<CreateWorktreeResult>
       readonly remove: (repoPath: string, worktreePath: string) => Eff<GitOperationResult>
       readonly archive: (
