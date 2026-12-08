@@ -29,8 +29,8 @@
 - [Özellikler](#özellikler)
 - [Neden Hive?](#neden-hive)
 - [Hızlı Başlangıç](#hızlı-başlangıç)
-- [Bağlantılar — Oyun Değiştirici](#-bağlantılar---oyun-değiştirici)
-- [Ekran Görüntüleri](#ekran-görüntüleri)
+- [Bağlantılar — Oyun Değiştirici](#-worktree-bağlantıları--oyun-değiştirici)
+- [Ekran Görüntüleri](#uygulamada-görün)
 - [Topluluk ve Destek](#topluluk-ve-destek)
 - [Yol Haritası](#yol-haritası)
 - [Geliştirme](#geliştirme)
@@ -80,7 +80,7 @@ Stash yapmadan veya dal değiştirmeden aynı anda birden fazla dalda çalışı
 **OpenCode**, **Claude Code** ve **Codex** desteğiyle AI kodlama ajanlarını doğrudan Hive içinde çalıştırın. Yanıtları gerçek zamanlı aktarın, araç çağrılarının yürütülmesini izleyin ve gerektiğinde izinleri onaylayın. Tam geri al/yinele desteği sizi kontrol altında tutar.
 
 ### 📁 **Akıllı Dosya Gezgini**
-Canlı git durum göstergeleriyle nelerin değiştiğini bir bakışta görün. Diff'leri satır içi görüntüleyin, dosya geçmişini göz atın ve uygulamadan çıkmadan kod tabanınızda gezinin. Entegre Monaco editörü tam bir VS Code deneyimi sunar.
+Canlı git durum göstergeleriyle nelerin değiştiğini bir bakışta görün. Diff'leri satır içi görüntüleyin, dosya geçmişine göz atın ve uygulamadan çıkmadan kod tabanınızda gezinin. Entegre Monaco editörü tam bir VS Code deneyimi sunar.
 
 ### 🔧 **Tam Git Entegrasyonu**
 Commit, push, pull yapın ve dalları görsel olarak yönetin. Yaygın git işlemleri için terminal gerekmez. Bekleyen değişiklikleri, hazırlanmış dosyaları ve commit geçmişini tek bir yerde görün.
@@ -117,13 +117,13 @@ Hive'ın git iş akışınızı nasıl dönüştürdüğünü görün:
 2 dakikadan kısa sürede çalışmaya başlayın:
 
 ### 1️⃣ **İlk Projenizi Ekleyin**
-Hive'ı açın → **"Add Project"** tıklayın → Makinenizdeki herhangi bir git deposunu seçin
+Hive'ı açın → **"Add Project"** düğmesine tıklayın → Makinenizdeki herhangi bir git deposunu seçin
 
 ### 2️⃣ **Worktree Oluşturun**
-Projenizi seçin → **"New Worktree"** tıklayın → Bir dal seçin (veya yeni oluşturun)
+Projenizi seçin → **"New Worktree"** düğmesine tıklayın → Bir dal seçin (veya yeni oluşturun)
 
 ### 3️⃣ **AI ile Kodlamaya Başlayın**
-Bir worktree açın → **"New Session"** tıklayın → OpenCode, Claude veya Codex ile kodlamaya başlayın
+Bir worktree açın → **"New Session"** düğmesine tıklayın → OpenCode, Claude veya Codex ile kodlamaya başlayın
 
 > 💡 **Pro ipucu**: Komut paletini açmak ve hızlıca gezinmek için istediğiniz zaman `Cmd+K` tuşuna basın!
 
@@ -157,7 +157,7 @@ Herhangi iki worktree'yi bağlayarak:
 - ✅ **Fark Görünümü** - Bağlı worktree'ler arasında dosyaları karşılaştırın
 - ✅ **Paylaşılan Terminal** - Her iki worktree'yi etkileyen komutlar çalıştırın
 - ✅ **AI Bağlam Paylaşımı** - AI oturumları bağlı worktree koduna başvurabilir
-- ✅ **Durum Göstergeleri** - Bağlı worktree'lerdeki build durumu, testler ve değişiklikleri görün
+- ✅ **Durum Göstergeleri** - Bağlı worktree'lerdeki build durumunu, testleri ve değişiklikleri görün
 - ✅ **Bağlantı Geçmişi** - Hangi worktree'lerin ne zaman bağlandığını takip edin
 - ✅ **Akıllı Öneriler** - Hive, iş akışınıza göre bağlanılacak ilgili worktree'leri önerir
 
