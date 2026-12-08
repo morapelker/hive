@@ -280,7 +280,11 @@ interface SessionTarget {
 }
 
 type Observation =
-  | { kind: 'working' }
+  | {
+      kind: 'working'
+      /** When the status was written, as the signal has it. */
+      since?: number
+    }
   | { kind: 'blocked'; reason: SessionBlockReason; detail: string | null }
   /** A finished turn, newer than the last prompt and the last check, that has settled. */
   | { kind: 'turn_ended'; at: number }
@@ -702,6 +706,10 @@ export class DocumentFlowRunner {
           break
         case 'checking':
           this.spawn(runId, item, (op) => this.check(op))
+          break
+        case 'needs_attention':
+          // One whose launch failed has no session to follow.
+          if (item.session_id) this.spawn(runId, item, (op) => this.watchFlagged(op))
           break
         case 'merging':
         case 'verifying':
@@ -1241,6 +1249,96 @@ export class DocumentFlowRunner {
         return this.paused(op, target, seen)
       default:
         return this.stalled(op, target, seen)
+    }
+  }
+
+  /**
+   * A flagged ticket is never prompted, and stays flagged for as long as its session rests. Once
+   * the session is at it again (the user sent it a message by hand, or answered what it asked)
+   * the flag no longer says where the ticket stands: it goes back to running, and the turn that
+   * ends next is judged like any other. A turn that ended since the flag, with nobody watching
+   * (the run was paused, the window reloaded), is judged at once.
+   *
+   * Only what happened after the flag counts, and `updated_at` is no earlier than the flag.
+   * The server's record of a session says "working" until the next hook, also for a process
+   * that died before one came: without the status this window holds, a record from before the
+   * flag is not a session back at work.
+   *
+   * A look that fails changes nothing: the ticket is flagged already, for a reason that still
+   * stands, and the next look is as good as this one.
+   */
+  private async watchFlagged(op: ItemOp): Promise<void> {
+    try {
+      await this.followFlagged(op)
+    } catch (error) {
+      if (error instanceof Superseded || this.ports.isTransportError(error)) throw error
+      this.retryAfter.set(op.item.id, this.ports.now() + RETRY_COOLDOWN_MS)
+      this.ports.warn(`${op.item.key}: could not follow the session of a flagged ticket`, error)
+    }
+  }
+
+  private async followFlagged(op: ItemOp): Promise<void> {
+    const item = op.item
+    const sessionId = item.session_id
+    if (!sessionId) return
+    const flaggedAt = toMs(item.updated_at)
+    const live = this.ports.getSessionSignal(sessionId).kind
+    const seen = await this.observe(op, sessionId)
+
+    switch (seen.kind) {
+      case 'settling':
+        this.wakeAt(seen.until)
+        return
+      case 'working':
+        if (live !== 'working' && (seen.since ?? 0) <= flaggedAt) return
+        await this.patch(op, { ...this.takenUpAgain(), status: 'running' })
+        this.event(
+          op,
+          'resumed',
+          `${item.key} is no longer flagged: its session is at work again. Its next result is judged anew.`
+        )
+        return
+      case 'blocked': {
+        if (live !== 'blocked') return
+        const detail = waitingDetail(seen)
+        await this.patch(op, {
+          ...this.takenUpAgain(),
+          status: 'needs_input',
+          status_detail: detail
+        })
+        this.notify(op.runId, {
+          level: 'info',
+          message: `${item.key} is waiting for you: ${detail}`
+        })
+        this.event(op, 'needs_input', detail)
+        return
+      }
+      case 'turn_ended':
+        if (seen.at <= flaggedAt) return
+        await this.patch(op, { ...this.takenUpAgain(), status: 'checking' })
+        return
+      default:
+        return
+    }
+  }
+
+  /**
+   * What a flagged ticket starts over with when its session is taken up again: the counts of
+   * what the orchestrator tried on its own, as Retry resets them, so that the ticket is
+   * reminded, continued and merged like one that was never flagged. Which turn was judged last
+   * is kept: the one that ends next is newer.
+   */
+  private takenUpAgain(): DocumentRunItemPatch {
+    return {
+      status_detail: null,
+      nudge_count: 0,
+      continue_attempts: 0,
+      wait_timeouts: 0,
+      retry_at: null,
+      wait_until: null,
+      conflict_attempts: 0,
+      conflict_head: null,
+      fix_attempts: 0
     }
   }
 
