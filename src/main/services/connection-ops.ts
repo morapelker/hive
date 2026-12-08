@@ -737,6 +737,100 @@ export async function saveConnectionAsProjectOp(
 }
 
 /**
+ * Create a connection project straight from a set of git projects, with no source connection
+ * and no new worktrees: the same projects row, symlink directory and AGENTS.md that
+ * `saveConnectionAsProjectOp` builds, plus the base instance over the members' default
+ * worktrees. A blank `name` falls back to the members' names joined with " + ", as a
+ * connection's derived name is. Refused when a connection project over exactly these members
+ * already exists.
+ */
+export async function createConnectionProjectOp(
+  db: DatabaseService,
+  memberProjectIds: string[],
+  name?: string | null
+): Promise<{
+  success: boolean
+  project?: Project
+  /** The project's base instance (default worktree of every member), when it could be created. */
+  baseConnection?: ConnectionWithMembers
+  error?: string
+}> {
+  log.info('Creating connection project', { memberProjectIds })
+  let createdDirPath: string | null = null
+  try {
+    const memberIds = [...new Set(memberProjectIds.filter((id) => id.length > 0))]
+    if (memberIds.length < 2) {
+      return { success: false, error: 'A connection project needs at least 2 member projects' }
+    }
+    const members: Project[] = []
+    for (const id of memberIds) {
+      const member = db.getProject(id)
+      if (!member) return { success: false, error: 'Member project not found' }
+      if (member.kind === 'connection') {
+        return { success: false, error: 'A connection project cannot be a member of another' }
+      }
+      members.push(member)
+    }
+
+    const wanted = new Set(memberIds)
+    const duplicate = db.getAllProjects().find((p) => {
+      if (p.kind !== 'connection') return false
+      const existing = parseMemberProjectIds(p.member_project_ids)
+      return existing.length === wanted.size && existing.every((id) => wanted.has(id))
+    })
+    if (duplicate) {
+      return {
+        success: false,
+        error: `A project with these member projects already exists: "${duplicate.name}"`
+      }
+    }
+
+    // The project directory: a symlink to each member project root, and the instructions
+    const dirPath = createConnectionProjectDir(randomUUID().slice(0, 8))
+    createdDirPath = dirPath
+    const agentsMdMembers = buildConnectionProjectAgentsMdMembers(db, memberIds)
+    for (const member of agentsMdMembers) {
+      createSymlink(member.worktreePath, join(dirPath, member.symlinkName))
+    }
+    generateConnectionInstructions(dirPath, agentsMdMembers)
+
+    const project = db.createConnectionProject({
+      name: name?.trim() || members.map((m) => m.name).join(' + '),
+      path: dirPath,
+      member_project_ids: memberIds
+    })
+    // From here the row owns the directory: a later failure must not delete it.
+    createdDirPath = null
+
+    // Never fatal — the next connection listing heals a missing base.
+    const baseConnection =
+      (await ensureBaseInstanceForConnectionProjectOp(db, project)) ?? undefined
+
+    log.info('Connection project created', {
+      projectId: project.id,
+      memberCount: memberIds.length,
+      baseConnectionId: baseConnection?.id ?? null
+    })
+    return { success: true, project, baseConnection }
+  } catch (error) {
+    // Best-effort: don't leak the half-built project directory on failure.
+    if (createdDirPath) {
+      try {
+        deleteConnectionDir(createdDirPath)
+      } catch {
+        // Cleanup is best-effort only.
+      }
+    }
+    const message = error instanceof Error ? error.message : String(error)
+    log.error(
+      'Create connection project failed',
+      error instanceof Error ? error : new Error(message)
+    )
+    return { success: false, error: message }
+  }
+}
+
+/**
  * Add a git project to a connection project (`projects.member_project_ids`): links the member's
  * root into the project directory under a free symlink name, as `saveConnectionAsProjectOp`
  * does, re-generates the directory's AGENTS.md and rebuilds the project's base instance over

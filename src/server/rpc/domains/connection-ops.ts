@@ -4,6 +4,7 @@ import { getDatabase } from '../../../main/db'
 import {
   addConnectionMemberOp,
   createConnectionOp,
+  createConnectionProjectOp,
   deleteConnectionOp,
   ensureConnectionProjectBaseInstancesOp,
   getAllConnectionsOp,
@@ -112,6 +113,14 @@ export interface ConnectionOpsSaveAsProjectResult {
   readonly error?: string
 }
 
+export interface ConnectionOpsCreateProjectResult {
+  readonly success: boolean
+  readonly project?: Project
+  /** The new project's base instance (member default worktrees), when created. */
+  readonly baseConnection?: ConnectionWithMembers
+  readonly error?: string
+}
+
 export interface ConnectionOpsUpdateProjectMembersResult {
   readonly success: boolean
   readonly project?: Project
@@ -127,6 +136,11 @@ export interface ConnectionOpsRpcService {
   readonly saveAsProject?: (
     connectionId: string
   ) => Effect.Effect<ConnectionOpsSaveAsProjectResult, unknown, never>
+  /** Create a connection project from git projects, with no source connection. Optional like saveAsProject. */
+  readonly createProject?: (
+    memberProjectIds: string[],
+    name?: string
+  ) => Effect.Effect<ConnectionOpsCreateProjectResult, unknown, never>
   /** Replace a connection project's member projects (future instances only). Optional like saveAsProject. */
   readonly updateProjectMembers?: (
     projectId: string,
@@ -208,6 +222,12 @@ const updateMembersParamsSchema = z
     worktreeIds: z.array(z.string().min(1)).min(1)
   })
   .strict()
+const createProjectParamsSchema = z
+  .object({
+    memberProjectIds: z.array(z.string().min(1)).min(2),
+    name: z.string().optional()
+  })
+  .strict()
 const updateProjectMembersParamsSchema = z
   .object({
     projectId: z.string().min(1),
@@ -241,6 +261,18 @@ export const makeLiveConnectionOpsRpcService = (): ConnectionOpsRpcService => ({
         const result = await saveConnectionAsProjectOp(db, connectionId)
         if (result.success) {
           telemetryService.track('connection_saved_as_project')
+        }
+        return result
+      },
+      catch: (cause) => cause
+    }),
+  createProject: (memberProjectIds, name) =>
+    Effect.tryPromise({
+      try: async () => {
+        const db = getDatabase()
+        const result = await createConnectionProjectOp(db, memberProjectIds, name)
+        if (result.success) {
+          telemetryService.track('connection_project_created')
         }
         return result
       },
@@ -394,6 +426,21 @@ export const makeConnectionOpsRpcHandlers = (
             return yield* Effect.fail(new Error('saveAsProject not supported'))
           }
           return yield* saveAsProject(connectionId)
+        })
+    ],
+    [
+      'connectionOps.createProject',
+      (params) =>
+        Effect.gen(function* () {
+          const { memberProjectIds, name } = yield* Effect.try({
+            try: () => createProjectParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          const createProject = service.createProject
+          if (!createProject) {
+            return yield* Effect.fail(new Error('createProject not supported'))
+          }
+          return yield* createProject(memberProjectIds, name)
         })
     ],
     [

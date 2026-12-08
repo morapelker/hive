@@ -65,6 +65,14 @@ type ConnectionSaveAsProjectResult = {
   error?: string
 }
 
+type ConnectionCreateProjectResult = {
+  success: boolean
+  project?: Project
+  /** The new project's base instance (member default worktrees), when created. */
+  baseConnection?: ConnectionWithMembers
+  error?: string
+}
+
 type ConnectionUpdateProjectMembersResult = {
   success: boolean
   project?: Project
@@ -88,6 +96,15 @@ export const connectionApi = {
   saveAsProject: async (connectionId: string): Promise<ConnectionSaveAsProjectResult> =>
     getRendererRpcClient().request<ConnectionSaveAsProjectResult>('connectionOps.saveAsProject', {
       connectionId
+    }),
+  /** Create a connection project from git projects: no source connection, no new worktrees. */
+  createProject: async (
+    memberProjectIds: string[],
+    name?: string
+  ): Promise<ConnectionCreateProjectResult> =>
+    getRendererRpcClient().request<ConnectionCreateProjectResult>('connectionOps.createProject', {
+      memberProjectIds,
+      ...(name ? { name } : {})
     }),
   delete: async (connectionId: string): Promise<{ success: boolean; error?: string }> =>
     getRendererRpcClient().request<{ success: boolean; error?: string }>('connectionOps.delete', {
