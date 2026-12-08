@@ -126,9 +126,10 @@ function BreakdownRow({
 /**
  * The tickets of a launched run, counted: processed of total first (merged or skipped: the
  * tickets the run is done with), its two parts indented under it (the skipped row names its
- * tickets), then those that have not started. A row at zero is left out, so a run nothing was
- * skipped in has no Skipped row, and a finished one no Pending row. Whatever is in none of
- * them (at work, waiting to merge, flagged) is what the label above speaks for.
+ * tickets), then those that have not started. While nothing is skipped, processed and merged
+ * are the same count: the first row reads "Merged" and has no parts under it. A row at zero is
+ * left out, so a finished run has no Pending row. Whatever is in none of them (at work, waiting
+ * to merge, flagged) is what the label above speaks for.
  */
 function RunBreakdown({
   runId,
@@ -138,19 +139,25 @@ function RunBreakdown({
   state: RunBoardCardState
 }): React.JSX.Element {
   const skippedKeys = state.skippedKeys.join(', ')
+  // Nothing skipped: every processed ticket is a merged one, so one row says both
+  const mergedOnly = state.skipped === 0
   return (
     <div
       className="mt-[7px] border-t border-border text-[10px] leading-[1.4] tabular-nums"
       data-testid={`kanban-docflow-run-breakdown-${runId}`}
     >
       <BreakdownRow
-        name="Processed"
+        name={mergedOnly ? 'Merged' : 'Processed'}
         count={state.processed}
         of={state.total}
-        title={`${state.processed} of ${pluralize(state.total, 'ticket')} processed: ${state.merged} merged, ${state.skipped} skipped`}
+        title={
+          mergedOnly
+            ? `${state.merged} of ${pluralize(state.total, 'ticket')} merged into the run's integration branch`
+            : `${state.processed} of ${pluralize(state.total, 'ticket')} processed: ${state.merged} merged, ${state.skipped} skipped`
+        }
         testId={`kanban-docflow-run-progress-${runId}`}
       />
-      {state.merged > 0 && (
+      {!mergedOnly && state.merged > 0 && (
         <BreakdownRow
           part
           name="Merged"
@@ -206,8 +213,9 @@ interface DocumentRunTicketBodyProps {
  * color while a session executes the run's migrations, or in pink while the only session at work
  * is a merged ticket's updating the document), the sessions at work or waiting for an answer
  * (or how the run ended), the run's tickets counted (processed of total, merged, skipped and
- * pending: `RunBreakdown`), the tickets of the sessions started from the run's dashboard while
- * they run (`children`), then a footer naming the document.
+ * pending, or merged of total and pending while nothing is skipped: `RunBreakdown`), the
+ * tickets of the sessions started from the run's dashboard while they run (`children`), then a
+ * footer naming the document.
  */
 export function DocumentRunTicketBody({
   runId,

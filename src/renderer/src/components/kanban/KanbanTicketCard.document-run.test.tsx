@@ -193,11 +193,12 @@ describe('the card of a document run ticket', () => {
     expect(screen.getByTestId('kanban-docflow-run-running-run-live')).toHaveTextContent(
       /^2 working$/
     )
-    // The run's tickets, counted: processed of total, then what it is made of and what waits.
+    // The run's tickets, counted: merged of total (nothing is skipped, so that is all the run
+    // is done with), then what waits.
     expect(screen.getByTestId('kanban-docflow-run-progress-run-live')).toHaveTextContent(
-      /^Processed 1\/5$/
+      /^Merged 1\/5$/
     )
-    expect(screen.getByTestId('kanban-docflow-run-merged-run-live')).toHaveTextContent(/^Merged 1$/)
+    expect(screen.queryByTestId('kanban-docflow-run-merged-run-live')).toBeNull()
     expect(screen.getByTestId('kanban-docflow-run-pending-run-live')).toHaveTextContent(
       /^Pending 1$/
     )
@@ -417,7 +418,7 @@ describe('the card of a document run ticket', () => {
     expect(card().className).not.toContain('[--ticket-state-tone:#3b82f6]')
     expect(screen.getByTestId('kanban-docflow-run-running-run-live')).toHaveTextContent(/^Paused$/)
     expect(screen.getByTestId('kanban-docflow-run-progress-run-live')).toHaveTextContent(
-      'Processed 1/2'
+      'Merged 1/2'
     )
     // A run that is not moving shows how far it got instead.
     const bar = screen.getByTestId('kanban-docflow-run-bar-run-live')
@@ -440,7 +441,7 @@ describe('the card of a document run ticket', () => {
     })
     expect(screen.getByTestId('kanban-docflow-run-running-run-live')).toHaveTextContent('1 working')
     expect(screen.getByTestId('kanban-docflow-run-progress-run-live')).toHaveTextContent(
-      'Processed 1/2'
+      'Merged 1/2'
     )
 
     act(() => {
@@ -453,7 +454,7 @@ describe('the card of a document run ticket', () => {
     const body = screen.getByTestId('kanban-docflow-run-run-live')
     expect(body).toHaveAttribute('data-phase', 'completed')
     expect(body).toHaveTextContent('Ready to merge into main')
-    expect(body).toHaveTextContent('Processed 2/2')
+    expect(body).toHaveTextContent('Merged 2/2')
     expect(card().className).toContain('[--ticket-state-tone:#10b981]')
     expect(screen.getByTestId('ticket-unread-dot')).toBeInTheDocument()
   })
@@ -473,7 +474,7 @@ describe('the card of a document run ticket', () => {
     const body = screen.getByTestId('kanban-docflow-run-run-live')
     expect(body).toHaveAttribute('data-phase', phase)
     expect(screen.getByTestId('kanban-docflow-run-running-run-live')).toHaveTextContent(label)
-    expect(body).toHaveTextContent('Processed 1/2')
+    expect(body).toHaveTextContent('Merged 1/2')
     // What a run left flagged is part of its result, not a question any more.
     expect(body).not.toHaveAttribute('data-waiting-on-user')
     expect(card().className).toContain(tone)
@@ -505,7 +506,7 @@ describe('the card of a document run ticket', () => {
       expect(label).toHaveTextContent(/^Running migrations$/)
       expect(label.className).toContain('text-fuchsia-500')
       expect(screen.getByTestId('kanban-docflow-run-progress-run-live')).toHaveTextContent(
-        'Processed 1/2'
+        'Merged 1/2'
       )
       expect(card().className).toContain('[--ticket-state-tone:#d946ef]')
       expect(card().className).not.toContain('[--ticket-state-tone:#3b82f6]')
@@ -520,7 +521,7 @@ describe('the card of a document run ticket', () => {
 
     expectMigrationsWaiting()
     expect(screen.getByTestId('kanban-docflow-run-progress-run-live')).toHaveTextContent(
-      'Processed 1/2'
+      'Merged 1/2'
     )
   })
 
@@ -619,7 +620,7 @@ describe('the card of a document run ticket', () => {
     render(<KanbanTicketCard ticket={makeTicket({ column: 'done', worktree_id: null })} />)
 
     expect(screen.getByTestId('kanban-docflow-run-progress-run-live')).toHaveTextContent(
-      'Processed 1/1'
+      'Merged 1/1'
     )
     await act(async () => {
       fireEvent.click(card())
@@ -641,7 +642,7 @@ describe('the card of a document run ticket', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('kanban-docflow-run-progress-run-old')).toHaveTextContent(
-        'Processed 1/1'
+        'Merged 1/1'
       )
     )
     await waitFor(() =>

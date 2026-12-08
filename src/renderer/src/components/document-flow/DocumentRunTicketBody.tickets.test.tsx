@@ -43,9 +43,7 @@ describe('DocumentRunTicketBody — orchestrator made from board tickets', () =>
     expect(marker).not.toHaveTextContent('Document run')
     expect(marker).toHaveAttribute('data-run-kind', 'tickets')
     expect(screen.queryByTestId('kanban-docflow-run-footer-run-1')).toBeNull()
-    expect(screen.getByTestId('kanban-docflow-run-progress-run-1')).toHaveTextContent(
-      'Processed 0/3'
-    )
+    expect(screen.getByTestId('kanban-docflow-run-progress-run-1')).toHaveTextContent('Merged 0/3')
   })
 
   it('still says Error in the footer of an orchestrator with issues', () => {
