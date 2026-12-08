@@ -801,6 +801,58 @@ describe('connection ops RPC mocked provider', () => {
     })
   })
 
+  it('routes connectionOps.createProject to the injected provider service', async () => {
+    const result = { success: true, project: { id: 'project-9', kind: 'connection' } }
+    const createProject = vi.fn(() => Effect.succeed(result))
+    const service = { createProject } as unknown as ConnectionOpsRpcService
+    const router = makeRpcRouter({
+      eventBus: makeEventBus(),
+      connectionOps: service
+    })
+
+    const response = await Effect.runPromise(
+      router.handle({
+        id: 'connection-create-project-1',
+        method: 'connectionOps.createProject',
+        params: {
+          memberProjectIds: ['project-1', 'project-2'],
+          name: 'Stack'
+        }
+      })
+    )
+
+    expect(createProject).toHaveBeenCalledWith(['project-1', 'project-2'], 'Stack')
+    expect(response).toEqual({
+      id: 'connection-create-project-1',
+      ok: true,
+      value: result
+    })
+  })
+
+  it('rejects connectionOps.createProject with fewer than 2 members before calling the provider service', async () => {
+    const createProject = vi.fn(() => Effect.succeed({ success: false, error: 'unused' }))
+    const service = { createProject } as unknown as ConnectionOpsRpcService
+    const router = makeRpcRouter({
+      eventBus: makeEventBus(),
+      connectionOps: service
+    })
+
+    const response = await Effect.runPromise(
+      router.handle({
+        id: 'connection-create-project-invalid',
+        method: 'connectionOps.createProject',
+        params: { memberProjectIds: ['project-1'] }
+      })
+    )
+
+    expect(createProject).not.toHaveBeenCalled()
+    expect(response).toMatchObject({
+      id: 'connection-create-project-invalid',
+      ok: false,
+      error: { code: 'VALIDATION_FAILED' }
+    })
+  })
+
   it('routes connectionOps.updateProjectMembers to the injected provider service', async () => {
     const result = { success: true, project: { id: 'project-9', kind: 'connection' } }
     const updateProjectMembers = vi.fn(() => Effect.succeed(result))

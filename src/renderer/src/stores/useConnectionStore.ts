@@ -131,6 +131,15 @@ interface ConnectionState {
   duplicateConnection: (connectionId: string) => Promise<string | null>
   saveConnectionAsProject: (connectionId: string) => Promise<string | null>
   /**
+   * Create a connection project from git projects, with no source connection and no new
+   * worktrees, and select it. A blank name keeps the derived "A + B" one. Resolves to the new
+   * project's id, or null after reporting why not (to `onError` when given, else a toast).
+   */
+  createConnectionProject: (
+    memberProjectIds: string[],
+    opts?: { name?: string | null; onError?: (error: string) => void }
+  ) => Promise<string | null>
+  /**
    * Replace a connection project's member projects. Future instances (ticket launches, "+",
    * the base) use the new set; already-created instances keep their members.
    */
@@ -519,6 +528,56 @@ export const useConnectionStore = create<ConnectionState>()(
           const message = error instanceof Error ? error.message : String(error)
           toast.error(`Failed to save connection as project: ${message}`)
           return null
+        }
+      },
+
+      createConnectionProject: async (memberProjectIds, opts) => {
+        const fail = (error: string): null => {
+          if (opts?.onError) opts.onError(error)
+          else toast.error(error)
+          return null
+        }
+        try {
+          const result = await connectionApi.createProject(
+            memberProjectIds,
+            opts?.name?.trim() || undefined
+          )
+          if (!result.success || !result.project) {
+            return fail(result.error || 'Failed to create project')
+          }
+          const project = result.project
+
+          // The project's base instance (member default worktrees), listed without selecting
+          const baseConnection = result.baseConnection
+          if (baseConnection) {
+            set((state) =>
+              state.connections.some((c) => c.id === baseConnection.id)
+                ? {
+                    connections: state.connections.map((c) =>
+                      c.id === baseConnection.id ? baseConnection : c
+                    )
+                  }
+                : { connections: [...state.connections, baseConnection] }
+            )
+          }
+
+          // Insert + select the new project (dynamic import avoids a store cycle)
+          const { useProjectStore } = await import('./useProjectStore')
+          const projectStore = useProjectStore.getState()
+          useProjectStore.setState((state) => ({
+            projects: [project, ...state.projects],
+            expandedProjectIds: new Set([...state.expandedProjectIds, project.id])
+          }))
+          projectStore.selectProject(project.id)
+          // Board-first entity: clear connection selection so its board shows
+          get().selectConnection(null)
+          const { useWorktreeStore } = await import('./useWorktreeStore')
+          useWorktreeStore.getState().selectWorktreeOnly(null)
+
+          toast.success(`Project "${project.name}" created`)
+          return project.id
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error))
         }
       },
 

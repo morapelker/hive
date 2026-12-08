@@ -845,3 +845,274 @@ describe('RecentConnectionsDialog create progress', () => {
     await act(async () => create.finish('conn-1'))
   })
 })
+
+describe('RecentConnectionsDialog Create project', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setStoreProjects([])
+  })
+
+  it('starts on a connection, and shows each choice its own fields', async () => {
+    await renderDialog()
+
+    // A connection: its name, the worktree name and the pull switch
+    expect(screen.getByTestId('recent-connections-mode-connection')).toHaveAttribute(
+      'data-state',
+      'active'
+    )
+    expect(screen.getByPlaceholderText('Connection name (optional)')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Worktree name (optional)')).toBeInTheDocument()
+    expect(screen.getByTestId('recent-connections-auto-pull-switch')).toBeInTheDocument()
+    expect(screen.getByTestId('recent-connections-create-button')).toBeInTheDocument()
+    expect(screen.queryByTestId('recent-connections-project-name-input')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('recent-connections-create-project-button')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByTestId('recent-connections-mode-project'))
+
+    // A project: only its name
+    expect(screen.getByPlaceholderText('Project name (optional)')).toBeInTheDocument()
+    expect(screen.getByTestId('recent-connections-create-project-button')).toBeInTheDocument()
+    expect(screen.queryByTestId('recent-connections-name-input')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('recent-connections-worktree-name-input')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('recent-connections-auto-pull-switch')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('recent-connections-create-button')).not.toBeInTheDocument()
+  })
+
+  it('creates a project over the picked projects, named by the project name, without a connection', async () => {
+    const quickCreateConnection = vi.fn().mockResolvedValue('conn-1')
+    const createConnectionProject = vi.fn().mockResolvedValue('project-1')
+    useConnectionStore.setState({ quickCreateConnection, createConnectionProject } as never)
+    const onOpenChange = vi.fn()
+    vi.mocked(connectionApi.getRecentConnections).mockResolvedValue({ success: true, entries: [] })
+    setStoreProjects([alpha, beta, gamma])
+    render(<RecentConnectionsDialog open onOpenChange={onOpenChange} />)
+    await waitFor(() =>
+      expect(screen.queryByTestId('recent-connections-loading')).not.toBeInTheDocument()
+    )
+
+    // A name typed for a connection is not the project's name
+    await userEvent.type(screen.getByTestId('recent-connections-name-input'), 'my connection')
+    await userEvent.click(screen.getByTestId('recent-connections-mode-project'))
+
+    // Nothing to make a project of yet
+    expect(screen.getByTestId('recent-connections-create-project-button')).toBeDisabled()
+
+    await userEvent.click(screen.getByTestId('recent-connections-project-option-proj-a'))
+    await userEvent.click(screen.getByTestId('recent-connections-project-option-proj-c'))
+    expect(screen.getByTestId('recent-connection-row-selected-combo')).toHaveTextContent(
+      'New project from selected projects'
+    )
+    await userEvent.type(screen.getByTestId('recent-connections-project-name-input'), 'Stack')
+    await userEvent.click(screen.getByTestId('recent-connections-create-project-button'))
+
+    await waitFor(() =>
+      expect(createConnectionProject).toHaveBeenCalledWith(
+        ['proj-a', 'proj-c'],
+        expect.objectContaining({ name: 'Stack' })
+      )
+    )
+    expect(quickCreateConnection).not.toHaveBeenCalled()
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('Enter in the project name creates the project from the selected recent row', async () => {
+    const quickCreateConnection = vi.fn().mockResolvedValue('conn-1')
+    const createConnectionProject = vi.fn().mockResolvedValue('project-1')
+    useConnectionStore.setState({ quickCreateConnection, createConnectionProject } as never)
+    await renderDialog()
+
+    await userEvent.click(screen.getByTestId('recent-connection-row-e3'))
+    await userEvent.click(screen.getByTestId('recent-connections-mode-project'))
+    await userEvent.type(screen.getByTestId('recent-connections-project-name-input'), '{Enter}')
+
+    await waitFor(() =>
+      expect(createConnectionProject).toHaveBeenCalledWith(
+        ['proj-b', 'proj-c'],
+        expect.objectContaining({ name: '' })
+      )
+    )
+    expect(quickCreateConnection).not.toHaveBeenCalled()
+  })
+
+  it('stays open and says why when the project is not created', async () => {
+    const createConnectionProject = vi.fn(
+      async (_ids: string[], opts?: { onError?: (error: string) => void }) => {
+        opts?.onError?.('A project with these member projects already exists: "Stack"')
+        return null
+      }
+    )
+    useConnectionStore.setState({ createConnectionProject } as never)
+    const onOpenChange = vi.fn()
+    vi.mocked(connectionApi.getRecentConnections).mockResolvedValue({ success: true, entries })
+    render(<RecentConnectionsDialog open onOpenChange={onOpenChange} />)
+    await waitFor(() =>
+      expect(screen.queryByTestId('recent-connections-loading')).not.toBeInTheDocument()
+    )
+
+    await userEvent.click(screen.getByTestId('recent-connection-row-e1'))
+    await userEvent.click(screen.getByTestId('recent-connections-mode-project'))
+    await userEvent.click(screen.getByTestId('recent-connections-create-project-button'))
+
+    const error = await screen.findByTestId('recent-connections-create-error')
+    expect(error).toHaveTextContent('Project not created')
+    expect(error).toHaveTextContent('A project with these member projects already exists: "Stack"')
+    expect(onOpenChange).not.toHaveBeenCalled()
+    // Still set to a project, ready to try again
+    expect(screen.getByTestId('recent-connections-create-project-button')).toBeEnabled()
+  })
+})
+
+describe('RecentConnectionsDialog whole project pick', () => {
+  // A connection project over alpha and beta, as the project store holds it
+  const stack = {
+    id: 'stack',
+    name: 'Stack',
+    path: '/home/.hive/connection-projects/stack',
+    kind: 'connection',
+    member_project_ids: JSON.stringify(['proj-a', 'proj-b'])
+  }
+  const setProjects = (projects: object[]): void => {
+    useProjectStore.setState({ projects } as never)
+  }
+  const groupRow = (): HTMLElement => screen.getByTestId('recent-connections-project-group-stack')
+  const groupCheckbox = (): HTMLElement =>
+    screen.getByTestId('recent-connections-project-group-checkbox-stack')
+  const checkbox = (id: string): HTMLElement =>
+    screen.getByTestId(`recent-connections-project-checkbox-${id}`)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setProjects([])
+  })
+
+  it('lists a connection project above the projects, with how many projects it holds', async () => {
+    setProjects([alpha, beta, gamma, stack])
+    await renderDialog([])
+
+    const rows = within(screen.getByTestId('recent-connections-project-list')).getAllByRole(
+      'checkbox'
+    )
+    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual([
+      'recent-connections-project-group-checkbox-stack',
+      'recent-connections-project-checkbox-proj-a',
+      'recent-connections-project-checkbox-proj-b',
+      'recent-connections-project-checkbox-proj-c'
+    ])
+    expect(within(groupRow()).getByText('Stack')).toBeInTheDocument()
+    expect(within(groupRow()).getByText('2 projects')).toBeInTheDocument()
+    expect(groupRow()).toHaveAttribute('title', 'alpha-service, beta-web')
+    // It is a way to tick projects, not a project to connect: no option row of its own
+    expect(screen.queryByTestId('recent-connections-project-option-stack')).not.toBeInTheDocument()
+  })
+
+  it('ticks every member project in one pick, and unticks them all when picked again', async () => {
+    setProjects([alpha, beta, gamma, stack])
+    await renderDialog([])
+
+    await userEvent.click(groupRow())
+
+    expect(groupCheckbox()).toHaveAttribute('aria-checked', 'true')
+    expect(checkbox('proj-a')).toHaveAttribute('aria-checked', 'true')
+    expect(checkbox('proj-b')).toHaveAttribute('aria-checked', 'true')
+    expect(checkbox('proj-c')).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByTestId('recent-connections-selected-chip-proj-a')).toBeInTheDocument()
+    expect(screen.getByTestId('recent-connections-selected-chip-proj-b')).toBeInTheDocument()
+
+    await userEvent.click(groupRow())
+
+    expect(groupCheckbox()).toHaveAttribute('aria-checked', 'false')
+    expect(checkbox('proj-a')).toHaveAttribute('aria-checked', 'false')
+    expect(checkbox('proj-b')).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('shows a partly ticked project as mixed, and completes it on the next pick', async () => {
+    setProjects([alpha, beta, gamma, stack])
+    await renderDialog([])
+
+    await userEvent.click(screen.getByTestId('recent-connections-project-option-proj-a'))
+
+    expect(groupCheckbox()).toHaveAttribute('aria-checked', 'mixed')
+    expect(within(groupRow()).getByText('1 of 2')).toBeInTheDocument()
+
+    await userEvent.click(groupRow())
+
+    expect(groupCheckbox()).toHaveAttribute('aria-checked', 'true')
+    expect(checkbox('proj-a')).toHaveAttribute('aria-checked', 'true')
+    expect(checkbox('proj-b')).toHaveAttribute('aria-checked', 'true')
+    expect(within(groupRow()).getByText('2 projects')).toBeInTheDocument()
+
+    // Unticking one member by hand leaves the project mixed again
+    await userEvent.click(screen.getByTestId('recent-connections-project-option-proj-b'))
+    expect(groupCheckbox()).toHaveAttribute('aria-checked', 'mixed')
+  })
+
+  it('creates a connection over the member projects, plus any project ticked on top', async () => {
+    const quickCreateConnection = vi.fn().mockResolvedValue('conn-1')
+    useConnectionStore.setState({ quickCreateConnection } as never)
+    setProjects([alpha, beta, gamma, stack])
+    await renderDialog([])
+
+    await userEvent.click(groupRow())
+    await userEvent.click(screen.getByTestId('recent-connections-create-button'))
+
+    await waitFor(() =>
+      expect(quickCreateConnection).toHaveBeenCalledWith(
+        [alpha, beta],
+        expect.objectContaining({ autoPull: true })
+      )
+    )
+    // The members only: the connection project itself is never a member
+    expect(quickCreateConnection.mock.calls[0][0]).toHaveLength(2)
+    // An ordinary connection: not created as an instance of the connection project
+    expect(quickCreateConnection.mock.calls[0][1]).not.toHaveProperty('savedProjectId')
+
+    quickCreateConnection.mockClear()
+    await userEvent.click(screen.getByTestId('recent-connections-project-option-proj-c'))
+    await userEvent.click(screen.getByTestId('recent-connections-create-button'))
+
+    await waitFor(() =>
+      expect(quickCreateConnection).toHaveBeenCalledWith(
+        [alpha, beta, gamma],
+        expect.objectContaining({ autoPull: true })
+      )
+    )
+  })
+
+  it('finds a connection project by name in the filter, and Enter ticks its projects', async () => {
+    setProjects([alpha, beta, gamma, stack])
+    await renderDialog([])
+
+    const filter = screen.getByTestId('recent-connections-project-filter')
+    await userEvent.type(filter, 'stack')
+
+    const panel = screen.getByTestId('recent-connections-project-list')
+    expect(within(panel).getAllByRole('checkbox')).toHaveLength(1)
+    expect(groupRow()).toHaveAttribute('data-highlighted', 'true')
+
+    await userEvent.keyboard('{Enter}')
+
+    expect(filter).toHaveValue('')
+    expect(checkbox('proj-a')).toHaveAttribute('aria-checked', 'true')
+    expect(checkbox('proj-b')).toHaveAttribute('aria-checked', 'true')
+    expect(checkbox('proj-c')).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('counts only the members still in the app, and hides a project with none left', async () => {
+    const orphan = {
+      ...stack,
+      id: 'orphan',
+      name: 'Orphan',
+      member_project_ids: JSON.stringify(['gone-1', 'gone-2'])
+    }
+    const partial = { ...stack, member_project_ids: JSON.stringify(['proj-a', 'gone-1']) }
+    setProjects([alpha, gamma, partial, orphan])
+    await renderDialog([])
+
+    expect(within(groupRow()).getByText('1 project')).toBeInTheDocument()
+    expect(screen.queryByTestId('recent-connections-project-group-orphan')).not.toBeInTheDocument()
+
+    await userEvent.click(groupRow())
+    expect(checkbox('proj-a')).toHaveAttribute('aria-checked', 'true')
+    expect(checkbox('proj-c')).toHaveAttribute('aria-checked', 'false')
+  })
+})

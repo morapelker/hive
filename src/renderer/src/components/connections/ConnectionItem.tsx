@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileText,
   FolderPlus,
+  GitBranch,
   Link,
   Loader2,
   MoreHorizontal,
@@ -80,6 +81,7 @@ import {
 import { baseInstanceLabel, isBaseInstance } from '@/lib/connection-project'
 import { connectionArchiveLabel } from '@/lib/connection-archive'
 import { ArchiveConfirmDialog } from '@/components/worktrees/ArchiveConfirmDialog'
+import { RenameConnectionBranchesDialog } from './RenameConnectionBranchesDialog'
 import type { DiffStatFile } from '@/components/worktrees/DirtyFilesConfirmDialog'
 import { toast, clipboardToast } from '@/lib/toast'
 import { connectionApi } from '@/api/connection-api'
@@ -369,6 +371,10 @@ export function ConnectionItem({
     [handleSaveRename]
   )
 
+  // "Rename Branches…": one branch name for the worktree of every member project. Renaming
+  // the connection (above) only changes its label.
+  const [renameBranchesOpen, setRenameBranchesOpen] = useState(false)
+
   const handleMouseEnter = useCallback((): void => {
     if (!containerRef.current || !textRef.current) return
     const containerWidth = containerRef.current.clientWidth
@@ -555,6 +561,13 @@ export function ConnectionItem({
           <ContextMenuItem onClick={handleStartRename}>
             <Pencil className="h-4 w-4 mr-2" />
             Rename
+          </ContextMenuItem>
+          <ContextMenuItem
+            data-testid="rename-connection-branches-menu-item"
+            onClick={() => setRenameBranchesOpen(true)}
+          >
+            <GitBranch className="h-4 w-4 mr-2" />
+            Rename Branches…
           </ContextMenuItem>
         </>
       )}
@@ -796,6 +809,13 @@ export function ConnectionItem({
                           <Pencil className="h-4 w-4 mr-2" />
                           Rename
                         </DropdownMenuItem>
+                        <DropdownMenuItem
+                          data-testid="rename-connection-branches-menu-item"
+                          onClick={() => setRenameBranchesOpen(true)}
+                        >
+                          <GitBranch className="h-4 w-4 mr-2" />
+                          Rename Branches…
+                        </DropdownMenuItem>
                       </>
                     )}
                     <DropdownMenuItem onClick={handleTogglePin}>
@@ -938,6 +958,14 @@ export function ConnectionItem({
         onCancel={handleArchiveAllCancel}
         onConfirm={handleArchiveAllConfirm}
       />
+
+      {renameBranchesOpen && (
+        <RenameConnectionBranchesDialog
+          open
+          onOpenChange={setRenameBranchesOpen}
+          connection={connection}
+        />
+      )}
 
       {/* Context Menu (right-click) */}
       <ContextMenuContent className="w-52">{menuItems}</ContextMenuContent>
