@@ -84,6 +84,27 @@ export function isAutoSignInUsable(settings: AutoSignInSettings): boolean {
   return settings.enabled && isValidAutoSignInUrl(settings.codeServerUrl)
 }
 
+/**
+ * Settings › Accounts › "Refresh sign-ins" (`refreshSignInsThresholdHours` in the
+ * `app_settings` blob): a Claude account is offered for a fresh sign-in when its sign-in ends
+ * in less than this many hours. A sign-in lasts about 30 days, so the most is 30 days: every
+ * account whose end is known.
+ */
+export const DEFAULT_REFRESH_SIGN_INS_THRESHOLD_HOURS = 48
+export const REFRESH_SIGN_INS_THRESHOLD_MIN_HOURS = 1
+export const REFRESH_SIGN_INS_THRESHOLD_MAX_HOURS = 24 * 30
+
+/** A number of hours as that setting takes it: whole, from 1 to 30 days; the default otherwise. */
+export function sanitizeRefreshSignInsThresholdHours(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_REFRESH_SIGN_INS_THRESHOLD_HOURS
+  }
+  return Math.min(
+    REFRESH_SIGN_INS_THRESHOLD_MAX_HOURS,
+    Math.max(REFRESH_SIGN_INS_THRESHOLD_MIN_HOURS, Math.round(value))
+  )
+}
+
 export interface DetectedApp {
   id: string
   name: string

@@ -10,6 +10,7 @@ import {
   normalizeUsage
 } from '@/stores'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { selectQueuedSignInRunning, useSignInQueueStore } from '@/stores/useSignInQueueStore'
 import { LIVE_USAGE_FRESH_MS } from '@/stores/useUsageStore'
 import { useTimerTickStore } from '@/stores/useTimerTickStore'
 import { nextUsageRefreshAt } from '@/hooks/useAccountScheduleRunner'
@@ -685,6 +686,8 @@ function ProviderUsagePopoverBody({ provider }: { provider: UsageProvider }): Re
   )
   const startLogin = useLoginStore((s) => s.startLogin)
   const isLoginActive = useLoginStore((s) => s.activeLogin !== null)
+  // One sign-in slot for the whole app: "Sign in again" waits while the sign-in queue is at work
+  const queuedSignInRunning = useSignInQueueStore(selectQueuedSignInRunning)
   const autoSwitchThresholds = useAutoSwitchThresholds(provider)
   const autoSwitchArmed = autoSwitchThresholds !== undefined
   const autoSwitchExcluded = useAccountScheduleStore((s) => s.autoSwitchExcluded)
@@ -813,7 +816,7 @@ function ProviderUsagePopoverBody({ provider }: { provider: UsageProvider }): Re
             row={row}
             provider={provider}
             isSwitching={switchingAccountIds.has(row.id)}
-            isLoginActive={isLoginActive}
+            isLoginActive={isLoginActive || queuedSignInRunning}
             highlightActive={highlightActive}
             onSwitch={() => switchAccount(row.id)}
             onRefresh={

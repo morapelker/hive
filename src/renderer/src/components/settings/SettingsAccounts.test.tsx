@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,6 +8,8 @@ import { useAccountStore } from '@/stores/useAccountStore'
 import { useLoginStore } from '@/stores/useLoginStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useAccountScheduleStore } from '@/stores/useAccountScheduleStore'
+import { resetSignInQueueStoreForTests, useSignInQueueStore } from '@/stores/useSignInQueueStore'
+import type { SignInQueueItem } from '@shared/types/sign-in-queue'
 import { DEFAULT_AUTO_SIGN_IN_SETTINGS } from '@shared/types/settings'
 import { SettingsAccounts } from './SettingsAccounts'
 import type { SavedAccountDTO } from '@shared/types/usage'
@@ -20,8 +22,10 @@ vi.mock('@/lib/toast', () => ({
   }
 }))
 
-vi.mock('@/lib/platform', () => ({
-  isMac: () => true
+const platform = vi.hoisted(() => ({ mac: true }))
+vi.mock('@/lib/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/platform')>()),
+  isMac: () => platform.mac
 }))
 
 const anthropicAccounts: SavedAccountDTO[] = [
@@ -48,6 +52,33 @@ const anthropicAccounts: SavedAccountDTO[] = [
     plan: null
   }
 ]
+
+const showQueue = (item: Partial<SignInQueueItem>): void => {
+  useSignInQueueStore.setState({
+    snapshot: {
+      epoch: 'run-1',
+      revision: 1,
+      available: true,
+      unavailableReason: null,
+      waitingForLocalSignIn: false,
+      items: [
+        {
+          id: 'i1',
+          email: 'queued@example.com',
+          state: 'queued',
+          queuedAt: 1_000,
+          startedAt: null,
+          endedAt: null,
+          stage: null,
+          stageDetail: null,
+          error: null,
+          signedInEmail: null,
+          ...item
+        }
+      ]
+    }
+  })
+}
 
 // Render and flush the mount effect's async loadSavedAccounts/fetchEmail so
 // their state updates land inside act().
@@ -79,6 +110,8 @@ describe('SettingsAccounts', () => {
     useAccountStore.setState({ anthropicEmail: 'active@example.com', openaiEmail: null })
     useLoginStore.setState({ activeLogin: null })
     useAccountScheduleStore.setState({ autoSwitchExcluded: {} })
+    platform.mac = true
+    resetSignInQueueStoreForTests()
   })
 
   afterEach(() => {
@@ -94,6 +127,49 @@ describe('SettingsAccounts', () => {
     expect(screen.getByText('Active')).not.toBeNull()
     expect(screen.getByText('Max')).not.toBeNull()
     expect(screen.getByText('Expired')).not.toBeNull()
+  })
+
+  it('offers Refresh sign-ins in the Claude card, with the accounts that are due counted', async () => {
+    await renderSettingsAccounts()
+
+    expect(screen.getAllByTestId('refresh-sign-ins')).toHaveLength(1)
+    const control = screen.getByTestId('refresh-sign-ins')
+    // The expired account is due; the working one says nothing of when its sign-in ends
+    expect(within(control).getByTestId('refresh-sign-ins-count').textContent).toBe('1')
+    expect((within(control).getByTestId('refresh-sign-ins-hours') as HTMLInputElement).value).toBe(
+      '48'
+    )
+  })
+
+  it('offers no Refresh sign-ins without an account to sign in to, or off macOS', async () => {
+    useUsageStore.setState({ savedAccounts: { anthropic: [], openai: [] } })
+    request.mockImplementation(async () => null)
+    await renderSettingsAccounts()
+    expect(screen.queryByTestId('refresh-sign-ins')).toBeNull()
+
+    cleanup()
+    platform.mac = false
+    useUsageStore.setState({ savedAccounts: { anthropic: anthropicAccounts, openai: [] } })
+    await renderSettingsAccounts()
+    expect(screen.queryByTestId('refresh-sign-ins')).toBeNull()
+  })
+
+  it('holds the other sign-ins back, and says why, only while a queued one runs', async () => {
+    showQueue({ state: 'running', stage: 'entering-email' })
+    await renderSettingsAccounts()
+
+    const reason = 'A sign-in refresh is running'
+    const add = screen.getByTestId('add-account-anthropic') as HTMLButtonElement
+    const again = screen.getByRole('button', { name: /sign in again/i }) as HTMLButtonElement
+    expect(add.disabled).toBe(true)
+    expect(add.title).toBe(reason)
+    expect(again.disabled).toBe(true)
+    expect(again.title).toBe(reason)
+    expect(screen.getByTestId('sign-in-queue')).not.toBeNull()
+
+    act(() => showQueue({ state: 'queued' }))
+    expect(add.disabled).toBe(false)
+    expect(again.disabled).toBe(false)
   })
 
   it('hides Switch on the active account and shows it on others', async () => {

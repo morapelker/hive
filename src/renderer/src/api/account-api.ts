@@ -4,6 +4,15 @@ import {
   type SharedAccountImportedPayload
 } from '@shared/app-events'
 import type { ServerEvent } from '@shared/rpc/protocol'
+import {
+  SIGN_IN_QUEUE_CHANNEL,
+  SIGN_IN_QUEUE_LOCAL_METHODS,
+  parseQueueSignInResult,
+  parseSignInQueueSnapshot,
+  type QueueSignInEmailResult,
+  type SignInQueueSnapshot,
+  type SignInQueueUnavailableReason
+} from '@shared/types/sign-in-queue'
 import { getRendererRpcClient } from './rpc-client'
 
 export interface ExportedAccountShare {
@@ -19,6 +28,11 @@ export interface ImportedAccountShare {
   /** Rotated Hive Enterprise token from the claim; apply it to the settings store. */
   refreshedAuthToken?: string
 }
+
+/** What the server answered to `accountOps.signInQueueAdd`. */
+export type SignInQueueAddResult =
+  | { readonly accepted: true; readonly results: QueueSignInEmailResult[] }
+  | { readonly accepted: false; readonly reason?: SignInQueueUnavailableReason }
 
 export const accountApi = {
   getClaudeEmail: async (): Promise<string | null> =>
@@ -64,5 +78,34 @@ export const accountApi = {
       if (data && (data.provider === 'anthropic' || data.provider === 'openai')) {
         callback({ provider: data.provider, email: data.email ?? '' })
       }
+    }),
+  /** The sign-in queue ("Refresh sign-ins"). Null when the server sent anything but a snapshot. */
+  signInQueue: async (): Promise<SignInQueueSnapshot | null> =>
+    parseSignInQueueSnapshot(
+      await getRendererRpcClient().request<unknown>(SIGN_IN_QUEUE_LOCAL_METHODS.get, {})
+    ),
+  /** Takes a waiting account out of the queue, or cancels the sign-in that is running. */
+  signInQueueCancel: async (itemId: string): Promise<unknown> =>
+    getRendererRpcClient().request<unknown>(SIGN_IN_QUEUE_LOCAL_METHODS.cancel, { itemId }),
+  /** Cancels every account that waits or runs. */
+  signInQueueCancelAll: async (): Promise<unknown> =>
+    getRendererRpcClient().request<unknown>(SIGN_IN_QUEUE_LOCAL_METHODS.cancelAll, {}),
+  /**
+   * Signs in again to those saved Claude accounts, one after another through auto sign-in: each
+   * sign-in replaces the tokens stored for its account. Answered at once with what became of
+   * each address; the sign-ins run later and show in the queue. Null when the server sent
+   * anything but such an answer.
+   */
+  signInQueueAdd: async (emails: readonly string[]): Promise<SignInQueueAddResult | null> =>
+    parseQueueSignInResult(
+      await getRendererRpcClient().request<unknown>(SIGN_IN_QUEUE_LOCAL_METHODS.add, {
+        emails: [...emails]
+      })
+    ),
+  /** The queue after each change, as the server publishes it; anything else is dropped. */
+  onSignInQueueChanged: (callback: (snapshot: SignInQueueSnapshot) => void): (() => void) =>
+    getRendererRpcClient().subscribe(SIGN_IN_QUEUE_CHANNEL, (event: ServerEvent) => {
+      const snapshot = parseSignInQueueSnapshot(event.payload)
+      if (snapshot) callback(snapshot)
     })
 }

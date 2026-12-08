@@ -30,6 +30,11 @@
  * Terminal sessions (`done`/`failed`/`cancelled`) are retained until the next
  * `loginStart` (which replaces `currentSession`) or 5 minutes, whichever comes
  * first, so a renderer's final status poll always lands.
+ *
+ * `onLoginChange` tells a listener about every change of the current session.
+ * Its one user is the sign-in queue (claude-sign-in-queue.ts): an account whose
+ * sign-in is being refreshed is signed in by that queue, which starts it here
+ * with `requireAutomation` so that the user's own browser is never opened for it.
  */
 import { execFile } from 'child_process'
 import { randomUUID } from 'crypto'
@@ -222,12 +227,58 @@ interface LoginSession {
   stageDetail: string | null
   /** The driven Chrome, when this login is automated; closed on any terminal state. */
   autoLogin: ClaudeAutoLoginHandle | null
+  /** Set for an account the sign-in queue starts: automated, or failed. Never the manual flow. */
+  requireAutomation: boolean
 }
 
 let currentSession: LoginSession | null = null
 
 function isTerminal(state: LoginState): boolean {
   return state === 'done' || state === 'failed' || state === 'cancelled'
+}
+
+function statusOf(session: LoginSession): LoginStatusDTO {
+  const { loginId, provider, state, email, error, stage, stageDetail } = session
+  return { loginId, provider, state, email, error, stage, stageDetail }
+}
+
+// ─── Change listeners ─────────────────────────────────────────────────────
+//
+// The renderer polls `loginStatus` for the login it started. The sign-in queue
+// cannot poll: it has to hear the end of a sign-in it did not start, whose id it
+// never learns, and `loginStatus` forgets a session as soon as the next one
+// replaces it.
+
+export type LoginChangeListener = (status: LoginStatusDTO) => void
+
+const loginChangeListeners = new Set<LoginChangeListener>()
+
+/**
+ * Calls `listener` with the session's status (what `loginStatus` answers) after
+ * every change: created (`launching`), `waiting`, each stage of the automated
+ * sign-in, `exchanging`, and the terminal state, which is announced once the
+ * session is fully torn down. Returns the release.
+ */
+export function onLoginChange(listener: LoginChangeListener): () => void {
+  loginChangeListeners.add(listener)
+  return () => {
+    loginChangeListeners.delete(listener)
+  }
+}
+
+/** Over a copy, each call on its own: a listener can neither break a login nor another listener. */
+function notifyLoginChange(session: LoginSession): void {
+  if (loginChangeListeners.size === 0) return
+  for (const listener of [...loginChangeListeners]) {
+    try {
+      listener(statusOf(session))
+    } catch (error) {
+      log.warn('A login change listener threw', {
+        loginId: session.loginId,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
 }
 
 function clearActiveTimers(session: LoginSession): void {
@@ -299,6 +350,7 @@ function failSession(session: LoginSession, message: string): void {
   closeAutoLogin(session)
   scheduleGc(session)
   log.warn('Login failed', { loginId: session.loginId, provider: session.provider, error: message })
+  notifyLoginChange(session)
 }
 
 /** Moves a non-terminal session to `cancelled` and tears down its callback server. Callers check the state first. */
@@ -308,6 +360,7 @@ function cancelSession(session: LoginSession): void {
   teardownServer(session)
   closeAutoLogin(session)
   scheduleGc(session)
+  notifyLoginChange(session)
 }
 
 /** Public status snapshot for the renderer's poller. */
@@ -321,11 +374,19 @@ export function loginStatus(loginId: string): LoginStatusDTO {
   if (!currentSession || currentSession.loginId !== loginId) {
     throw new Error('login session not found')
   }
-  const { provider, state, email, error, stage, stageDetail } = currentSession
-  return { loginId, provider, state, email, error, stage, stageDetail }
+  return statusOf(currentSession)
 }
 
-/** Test-only seam: cancels any in-flight login (freeing its callback port) and forgets the session. */
+/**
+ * Test-only seam: cancels any in-flight login (freeing its callback port) and forgets the session.
+ *
+ * The change listeners are kept, and the cancel is announced to them like any other. A
+ * listener belongs to whoever subscribed: the sign-in queue subscribes once for its whole
+ * life, and dropping it here would leave a queue under test waiting for the end of a sign-in
+ * that never comes. The other side of that choice: a queue that is still alive takes the
+ * cancel as the end of its account and goes on to the next one, so a test disposes its queue
+ * (or releases its listener) before it resets this module.
+ */
 export function resetLoginServiceForTests(): void {
   const session = currentSession
   currentSession = null
@@ -343,9 +404,18 @@ export async function loginCancel(loginId: string): Promise<boolean> {
   return true
 }
 
+export interface LoginStartOptions {
+  /**
+   * The sign-in must be the automated one. When it cannot be (auto sign-in is off, or there
+   * is no email to type) the login fails instead of opening the user's own browser.
+   */
+  requireAutomation?: boolean
+}
+
 export async function loginStart(
   provider: UsageProvider,
-  emailHint?: string
+  emailHint?: string,
+  options?: LoginStartOptions
 ): Promise<{ loginId: string }> {
   if (process.platform !== 'darwin') {
     throw new Error('Account sign-in is only supported on macOS')
@@ -368,7 +438,8 @@ export async function loginStart(
     gcTimer: null,
     stage: null,
     stageDetail: null,
-    autoLogin: null
+    autoLogin: null,
+    requireAutomation: options?.requireAutomation === true
   }
   currentSession = session
 
@@ -381,6 +452,10 @@ export async function loginStart(
   }, LOGIN_TIMEOUT_MS)
   timeoutTimer.unref()
   session.timeoutTimer = timeoutTimer
+
+  // Announced from inside this call, before the caller has the id: a listener
+  // that starts logins itself has to expect its own `launching` here.
+  notifyLoginChange(session)
 
   // Fire-and-forget: the whole flow lives in the background so loginStart
   // never blocks the RPC caller. Every failure lands in session.state — this
@@ -421,6 +496,9 @@ async function runLoginFlow(session: LoginSession): Promise<void> {
   // asked to open — so flip to 'waiting' now. A fast redirect (profile still
   // signed in) can then never race the state transition.
   session.state = 'waiting'
+  notifyLoginChange(session)
+  // A listener may have cancelled the login from inside that call: no browser then.
+  if (isTerminal(session.state)) return
 
   if (session.provider === 'anthropic' && session.email) {
     const settings = readAutoSignInSettings()
@@ -428,6 +506,14 @@ async function runLoginFlow(session: LoginSession): Promise<void> {
       await startAutoLogin(session, authorizeUrl, redirectUri, settings)
       return
     }
+  }
+
+  // A queued account is signed in by the automation or not at all. The settings are read above,
+  // after the callback server came up, so auto sign-in can have been switched
+  // off since the queue last looked: this is the one place that cannot be late.
+  if (session.requireAutomation) {
+    failSession(session, 'Auto sign-in is turned off')
+    return
   }
 
   try {
@@ -447,9 +533,10 @@ async function runLoginFlow(session: LoginSession): Promise<void> {
 
 /**
  * Drives the sign-in in a throwaway Chrome. Only a browser that cannot be
- * launched fails the login here; anything the driver cannot get past is
- * reported as the `needs-human` stage with the window left open, and the
- * loopback callback still completes the login when the user finishes.
+ * launched, or that goes away before the driver has handed over its handle,
+ * fails the login here; anything the driver cannot get past is reported as
+ * the `needs-human` stage with the window left open, and the loopback
+ * callback still completes the login when the user finishes.
  */
 async function startAutoLogin(
   session: LoginSession,
@@ -459,6 +546,15 @@ async function startAutoLogin(
 ): Promise<void> {
   const email = session.email
   if (!email) return
+  // True once the driver has handed over its handle. Until then a browser that
+  // goes away is a launch that failed, not a window a person closed. The driver
+  // listens for Chrome's exit and for the end of its pipe before it attaches to
+  // the page, and when attaching fails it waits for Chrome to be killed before
+  // it rejects, so `onBrowserClosed` arrives here ahead of the rejection. Taken
+  // as a cancel it would end the login `cancelled`, and the reason the
+  // rejection carries ("Chrome opened but no page appeared") would be lost.
+  let launched = false
+  let goneWhileLaunching = false
   let handle: ClaudeAutoLoginHandle
   try {
     handle = await runAutoLogin({
@@ -471,16 +567,23 @@ async function startAutoLogin(
         if (currentSession !== session || isTerminal(session.state)) return
         session.stage = stage
         session.stageDetail = detail ?? null
+        notifyLoginChange(session)
       },
       onBrowserClosed: () => {
+        if (session.resolved || isTerminal(session.state)) return
+        if (!launched) {
+          // Only remembered: the rejection that follows says why the launch failed.
+          goneWhileLaunching = true
+          return
+        }
         // The user closed the window before the redirect: that is a cancel,
         // as it was with the previous driven-browser flow.
-        if (session.resolved || isTerminal(session.state)) return
         session.autoLogin = null
         cancelSession(session)
       },
       isResolved: () => session.resolved || isTerminal(session.state)
     })
+    launched = true
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     failSession(session, `Could not start the automated sign-in: ${message}`)
@@ -490,6 +593,17 @@ async function startAutoLogin(
   // A cancel could have landed while Chrome was launching.
   if (isTerminal(session.state)) {
     handle.close().catch(() => {})
+    return
+  }
+  // The driver handed over a handle for a browser that is already gone. Nothing
+  // would report that again, and the login would sit in `waiting` until the
+  // 30-minute timeout: it ends here.
+  if (goneWhileLaunching) {
+    handle.close().catch(() => {})
+    failSession(
+      session,
+      'Could not start the automated sign-in: the browser closed while it was starting'
+    )
     return
   }
   session.autoLogin = handle
@@ -624,6 +738,7 @@ function extractAndHandle(session: LoginSession, url: URL): CaptureOutcome {
 
 async function exchange(session: LoginSession, code: string, state: string | null): Promise<void> {
   session.state = 'exchanging'
+  notifyLoginChange(session)
 
   if (state !== session.pkce.state) {
     failSession(session, 'State mismatch — please retry')
@@ -654,6 +769,7 @@ async function exchange(session: LoginSession, code: string, state: string | nul
     // Let the "Signed in" callback page show for a moment, then take the window away.
     closeAutoLogin(session, CLOSE_DELAY_MS)
     scheduleGc(session)
+    notifyLoginChange(session)
   } catch (error) {
     failSession(session, error instanceof Error ? error.message : String(error))
   }

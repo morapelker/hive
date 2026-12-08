@@ -8,6 +8,7 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 import {
   APP_SETTINGS_DB_KEY,
   DEFAULT_AUTO_SIGN_IN_SETTINGS,
+  DEFAULT_REFRESH_SIGN_INS_THRESHOLD_HOURS,
   DEFAULT_HIVE_ENTERPRISE_SERVER_URL,
   sanitizeAutoSignInSettings
 } from '@shared/types/settings'
@@ -352,6 +353,11 @@ export interface AppSettings {
 
   // Automated Claude sign-in (email + code typed for you, code fetched from a server)
   autoSignIn: AutoSignInSettings
+  /**
+   * Settings › Accounts › "Refresh sign-ins": a Claude account is offered for a fresh sign-in
+   * when its sign-in ends in less than this many hours.
+   */
+  refreshSignInsThresholdHours: number
 
   // Pet
   pet: PetSettings
@@ -499,6 +505,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   telegramConfig: null,
   teleport: null,
   autoSignIn: DEFAULT_AUTO_SIGN_IN_SETTINGS,
+  refreshSignInsThresholdHours: DEFAULT_REFRESH_SIGN_INS_THRESHOLD_HOURS,
   pet: {
     enabled: false,
     petId: 'bee',
@@ -746,6 +753,7 @@ function extractSettings(state: SettingsState): AppSettings {
     telegramConfig: null,
     teleport: state.teleport,
     autoSignIn: state.autoSignIn,
+    refreshSignInsThresholdHours: state.refreshSignInsThresholdHours,
     pet: state.pet,
     voice: state.voice,
     environmentVariables: state.environmentVariables,
@@ -1187,6 +1195,7 @@ export const useSettingsStore = create<SettingsState>()(
         hiveOrganizationMinAppVersion: state.hiveOrganizationMinAppVersion,
         tipsEnabled: state.tipsEnabled,
         autoSignIn: state.autoSignIn,
+        refreshSignInsThresholdHours: state.refreshSignInsThresholdHours,
         pet: state.pet,
         voice: state.voice,
         environmentVariables: state.environmentVariables,
