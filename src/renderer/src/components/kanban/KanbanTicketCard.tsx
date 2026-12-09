@@ -18,7 +18,6 @@ import {
   Pin,
   PinOff,
   RefreshCw,
-  Link as LinkIcon,
   GitPullRequest,
   Loader2,
   Sparkles,
@@ -65,7 +64,7 @@ import { TicketLabelRow } from './TicketLabelChip'
 import { TicketLabelsSubmenu } from './TicketLabelsMenuItems'
 import { useTicketLabelSession } from './useTicketLabelSession'
 import { MoveToProjectModal } from './MoveToProjectModal'
-import { cn, parseColorQuad } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { visibleTicketTitle } from '@/lib/ticket-key-display'
 import { isTicketLinkedToSidebarTarget } from '@/lib/sidebar-hover-highlight'
 import { useSidebarHoverStore } from '@/stores/useSidebarHoverStore'
@@ -141,6 +140,7 @@ import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useProjectIconUrl } from '@/components/projects/LanguageIcon'
 import { ConnectionProjectTicketTag } from './ConnectionProjectTicketTag'
+import { TicketConnectionTag } from './TicketConnectionTag'
 import { useScriptStore } from '@/stores/useScriptStore'
 import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
 import { useShellCommandRunStore } from '@/stores/useShellCommandRunStore'
@@ -156,6 +156,7 @@ import { useSessionTimer } from '@/hooks/useSessionTimer'
 import { useSessionTokenDelta } from '@/hooks/useSessionTokenDelta'
 import { useConflictFixFlow } from '@/hooks/useConflictFixFlow'
 import { useTicketRemoteLaunch } from '@/hooks/useTicketRemoteLaunch'
+import { useTicketConnectionId } from '@/hooks/useTicketConnectionId'
 import { formatTokenCount, formatTransitionAge } from '@/lib/format-utils'
 import { useTimerTickStore } from '@/stores/useTimerTickStore'
 import { canToggleAutoApprovePlan } from '@/lib/plan-auto-approve'
@@ -671,45 +672,39 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
     return null
   }, [connectionId, isPinnedMode, projectName, projectCustomIconUrl, ticket.project_id])
 
-  // ── Detect connection session on project board ──────────────────
-  // Selector returns a primitive (string | null) to avoid Zustand infinite
-  // re-render loops caused by new object references on every evaluation.
-  const connectionSessionId = useSessionStore(
+  // ── The connection the ticket's session runs in ─────────────────
+  // The session store knows it only once that connection was opened, so the session's own row
+  // is read when it does not: the card says where the ticket runs on every board. A ticket on
+  // a worktree runs there (no row to read).
+  const ticketConnectionId = useTicketConnectionId(
+    ticket.current_session_id,
+    !ticket.worktree_id
+  )
+  // The connection tag is drawn only for a connection the store knows (not a deleted one)
+  const hasConnectionTag = useConnectionStore(
     useCallback(
-      (state) => {
-        if (!ticket.current_session_id || connectionId) return null
-        for (const [connId, sessions] of state.sessionsByConnection.entries()) {
-          if (sessions.some((s) => s.id === ticket.current_session_id)) return connId
-        }
-        return null
-      },
-      [ticket.current_session_id, connectionId]
+      (state) =>
+        !!ticketConnectionId && state.connections.some((c) => c.id === ticketConnectionId),
+      [ticketConnectionId]
     )
   )
+
+  // ── Connection session on a project board ───────────────────────
+  // On a connection board the board's own connection is where the card's gestures go.
+  const connectionSessionId = connectionId ? null : ticketConnectionId
 
   const connectionSession = useMemo(
     () => connectionSessionId ? { connectionId: connectionSessionId } : null,
     [connectionSessionId]
   )
 
-  // ── Lookup connection name for project board badge ─────────────
+  // ── Lookup connection name: is the session's connection one that can be opened ──
   const connectionName = useConnectionStore(
     useCallback(
       (state) => {
         if (!connectionSession) return null
         const conn = state.connections.find((c) => c.id === connectionSession.connectionId)
         return conn?.custom_name || conn?.name || null
-      },
-      [connectionSession]
-    )
-  )
-
-  const connectionColor = useConnectionStore(
-    useCallback(
-      (state) => {
-        if (!connectionSession) return null
-        const conn = state.connections.find((c) => c.id === connectionSession.connectionId)
-        return conn?.color ?? null
       },
       [connectionSession]
     )
@@ -2235,7 +2230,7 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
             )}
 
             {/* Badges + progress row */}
-            {(hasAttachments || hasNote || worktreeName || queuedBranchLabel || projectTag || connectionName || ticket.plan_ready || isError || launchStall || isInMergeQueue || rightAlignedSlot || isArchived || isBlocked || blockingDiagnostic || isRunProcessAlive || ticket.github_pr_number || isCreatingPR || isForwardedToTelegram || ticket.goal_mode || ticket.auto_approve_plan || activeRemoteLaunch || showModelBadge || backgroundWork || docEditQueueTooltip || worktreeClean || prdPill || prdDraft) && (
+            {(hasAttachments || hasNote || worktreeName || queuedBranchLabel || projectTag || hasConnectionTag || ticket.plan_ready || isError || launchStall || isInMergeQueue || rightAlignedSlot || isArchived || isBlocked || blockingDiagnostic || isRunProcessAlive || ticket.github_pr_number || isCreatingPR || isForwardedToTelegram || ticket.goal_mode || ticket.auto_approve_plan || activeRemoteLaunch || showModelBadge || backgroundWork || docEditQueueTooltip || worktreeClean || prdPill || prdDraft) && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1">
                 {/* Archived badge */}
                 {isArchived && (
@@ -2534,27 +2529,9 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                   </span>
                 ) : null}
 
-                {/* Connection badge — shown on project board when ticket has connection session */}
-                {!connectionId && connectionName && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span
-                        data-testid="kanban-ticket-connection"
-                        className={cn(ticketPillClass, 'cursor-help')}
-                      >
-                        {connectionColor ? (
-                          <span
-                            className="h-2.5 w-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: parseColorQuad(connectionColor)[1] }}
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <LinkIcon className="h-2.5 w-2.5 text-muted-foreground" />
-                        )}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>{connectionName}</TooltipContent>
-                  </Tooltip>
+                {/* Connection tag: the ticket's session runs in a connection (every board) */}
+                {hasConnectionTag && ticketConnectionId && (
+                  <TicketConnectionTag connectionId={ticketConnectionId} />
                 )}
 
                 {/* PR badge (a run's ticket lists its PRs in its own row below) */}
