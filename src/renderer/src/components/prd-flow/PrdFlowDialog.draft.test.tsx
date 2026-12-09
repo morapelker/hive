@@ -59,6 +59,7 @@ const DRAFT: PrdFlowDraft = {
   prompt: 'Build a code mode',
   research: false,
   clarify: true,
+  tasksSuffix: '',
   launch: OPUS,
   createdAt: 1_000,
   updatedAt: 2_000
@@ -78,6 +79,10 @@ const saveButton = (): HTMLButtonElement =>
   screen.getByTestId('prd-flow-save-btn') as HTMLButtonElement
 const research = (): HTMLElement => screen.getByTestId('prd-flow-research-checkbox')
 const clarify = (): HTMLElement => screen.getByTestId('prd-flow-clarify-checkbox')
+const suffixInput = (): HTMLTextAreaElement =>
+  screen.getByTestId('prd-flow-tasks-suffix-input') as HTMLTextAreaElement
+const rememberSuffix = (): HTMLElement =>
+  screen.getByTestId('prd-flow-remember-tasks-suffix-checkbox')
 const errorLine = (): string | null => screen.queryByTestId('prd-flow-error')?.textContent ?? null
 
 /** Mounts the dialog as AppLayout does, and opens a new form. */
@@ -177,6 +182,7 @@ describe('"Save for later" in a new form', () => {
       prompt: 'Build a code mode',
       research: true,
       clarify: false,
+      tasksSuffix: '',
       launch: OPUS,
       ticketId: undefined
     })
@@ -288,6 +294,7 @@ describe('the form opened on a saved draft', () => {
       prompt: 'Build it properly',
       research: true,
       clarify: true,
+      tasksSuffix: '',
       launch: OPUS,
       ticketId: 'ticket-draft'
     })
@@ -307,12 +314,58 @@ describe('the form opened on a saved draft', () => {
       prompt: 'Build a code mode',
       research: false,
       clarify: true,
+      tasksSuffix: '',
       launch: OPUS,
       ticketId: 'ticket-draft'
     })
     expect(draftLib.savePrdFlowDraft).not.toHaveBeenCalled()
     expect(usePrdFlowStore.getState().dialog.open).toBe(false)
     expect(toast.success).toHaveBeenCalledExactlyOnceWith('PRD flow started: “code mode v2”')
+  })
+
+  it('saves the tasks prompt suffix with a new draft', async () => {
+    await openForm()
+    fill('code mode', '')
+    fireEvent.change(suffixInput(), { target: { value: ' name the tasks using letters ' } })
+    fireEvent.click(rememberSuffix())
+
+    await press(() => fireEvent.click(saveButton()))
+
+    expect(draftLib.savePrdFlowDraft).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        tasksSuffix: 'name the tasks using letters',
+        rememberTasksSuffix: true
+      })
+    )
+  })
+
+  it("opens on the draft's own suffix, not the remembered one, and leaves what is remembered alone", async () => {
+    usePrdFlowStore.setState({ tasksSuffixPref: 'keep every ticket small' })
+    await openDraft({ ...DRAFT, tasksSuffix: 'name the tasks using letters' })
+
+    expect(suffixInput().value).toBe('name the tasks using letters')
+    expect(rememberSuffix()).toHaveAttribute('aria-checked', 'false')
+
+    await press(() => fireEvent.click(startButton()))
+
+    const [input] = start.startPrdFlow.mock.calls[0]
+    expect(input.tasksSuffix).toBe('name the tasks using letters')
+    expect(input.rememberTasksSuffix).toBeUndefined()
+  })
+
+  it('opens a draft without a suffix empty, whatever is remembered', async () => {
+    usePrdFlowStore.setState({ tasksSuffixPref: 'keep every ticket small' })
+    await openDraft()
+
+    expect(suffixInput().value).toBe('')
+    expect(rememberSuffix()).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('shows the checkmark on for a draft whose suffix is the remembered one', async () => {
+    usePrdFlowStore.setState({ tasksSuffixPref: 'name the tasks using letters' })
+    await openDraft({ ...DRAFT, tasksSuffix: 'name the tasks using letters' })
+
+    expect(rememberSuffix()).toHaveAttribute('aria-checked', 'true')
   })
 
   it('keeps "Start" off for a draft whose prompt is not written yet', async () => {

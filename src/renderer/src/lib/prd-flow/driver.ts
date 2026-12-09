@@ -755,7 +755,7 @@ export class PrdFlowDriver {
       return this.stampAndSend(
         flow,
         { stage: 'tasks', prdPath: found, reprompts: 0, resumes: 0 },
-        buildTasksPrompt({ prefix: flow.prefix, prdPath: found }),
+        buildTasksPrompt({ prefix: flow.prefix, prdPath: found, suffix: flow.tasksSuffix }),
         // The session never got the tasks prompt: the flow stays at the PRD, so that Retry
         // sends that prompt, not a reminder of a message that did not arrive.
         { stage: 'prd' }
@@ -839,7 +839,8 @@ export class PrdFlowDriver {
     }
     return buildTasksPrompt({
       prefix: flow.prefix,
-      prdPath: flow.prdPath ?? prdFlowDocumentPath(flow, 'prd')
+      prdPath: flow.prdPath ?? prdFlowDocumentPath(flow, 'prd'),
+      suffix: flow.tasksSuffix
     })
   }
 

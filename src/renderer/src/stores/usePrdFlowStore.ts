@@ -63,6 +63,8 @@ export interface PrdFlow {
   /** The form's checkmarks. */
   research: boolean
   clarify: boolean
+  /** What the person adds to the end of the tasks prompt ("Tasks prompt suffix"); empty for nothing. */
+  tasksSuffix: string
   /** The agent and model the session runs with. */
   launch: DocumentRunLaunchConfig
   checkout: PrdFlowCheckout
@@ -117,6 +119,8 @@ export interface PrdFlowDraft {
   /** The form's checkmarks. */
   research: boolean
   clarify: boolean
+  /** What the person adds to the end of the tasks prompt ("Tasks prompt suffix"); empty for nothing. */
+  tasksSuffix: string
   /** The agent and model chosen in the form; null = the app's default launch, as it is at the launch. */
   launch: DocumentRunLaunchConfig | null
   createdAt: number
@@ -140,6 +144,11 @@ interface PrdFlowState {
   dialog: PrdFlowDialogState
   /** The agent and model last chosen in the form; null = the app's default launch. */
   launchPref: DocumentRunLaunchConfig | null
+  /**
+   * The tasks prompt suffix the person asked to have remembered: every new form opens with it.
+   * Empty when none is remembered.
+   */
+  tasksSuffixPref: string
 
   /** Opens the form for the project: a new one, or the saved draft of `draftTicketId`. */
   openDialog: (projectId: string, draftTicketId?: string) => void
@@ -151,6 +160,8 @@ interface PrdFlowState {
   patchFlow: (ticketId: string, patch: PrdFlowPatch) => PrdFlow | null
   removeFlow: (ticketId: string) => void
   setLaunchPref: (launch: DocumentRunLaunchConfig | null) => void
+  /** Remembers the suffix for the next form; an empty one forgets what was remembered. */
+  setTasksSuffixPref: (suffix: string) => void
 }
 
 const sameValue = (a: unknown, b: unknown): boolean =>
@@ -172,9 +183,17 @@ function isCheckout(value: unknown): value is PrdFlowCheckout {
 }
 
 /**
+ * The tasks prompt suffix of a stored flow or draft. One that a build from before the suffix
+ * stored has none, and is as good a flow or draft as it was: it adds nothing to the prompt.
+ */
+const storedTasksSuffix = (value: { tasksSuffix?: unknown }): string =>
+  typeof value.tasksSuffix === 'string' ? value.tasksSuffix : ''
+
+/**
  * What localStorage holds under a ticket's id is a flow the driver and the card can read: it
  * is the flow of that ticket, and everything they read without asking first (where it runs,
- * with what, how far it is) is there in its own shape.
+ * with what, how far it is) is there in its own shape. The tasks prompt suffix is not asked
+ * for here: readStoredFlows gives it to a flow that was stored without one.
  */
 function isStoredFlow(ticketId: string, value: unknown): value is PrdFlow {
   return (
@@ -209,7 +228,9 @@ function readStoredDrafts(stored: unknown): Record<string, PrdFlowDraft> {
   if (!isRecord(stored)) return {}
   const drafts: Record<string, PrdFlowDraft> = {}
   for (const [ticketId, value] of Object.entries(stored)) {
-    if (isStoredDraft(ticketId, value)) drafts[ticketId] = value
+    if (isStoredDraft(ticketId, value)) {
+      drafts[ticketId] = { ...value, tasksSuffix: storedTasksSuffix(value) }
+    }
   }
   return drafts
 }
@@ -224,8 +245,9 @@ function readStoredFlows(stored: unknown): Record<string, PrdFlow> {
   const flows: Record<string, PrdFlow> = {}
   let dropped = 0
   for (const [ticketId, value] of Object.entries(stored)) {
-    if (isStoredFlow(ticketId, value)) flows[ticketId] = value
-    else dropped += 1
+    if (isStoredFlow(ticketId, value)) {
+      flows[ticketId] = { ...value, tasksSuffix: storedTasksSuffix(value) }
+    } else dropped += 1
   }
   if (dropped > 0) {
     console.warn(`[prdFlow] dropped ${dropped} stored flow(s) that could not be read`)
@@ -240,6 +262,7 @@ export const usePrdFlowStore = create<PrdFlowState>()(
       drafts: {},
       dialog: { open: false, projectId: null },
       launchPref: null,
+      tasksSuffixPref: '',
 
       openDialog: (projectId, draftTicketId) =>
         set({
@@ -283,17 +306,21 @@ export const usePrdFlowStore = create<PrdFlowState>()(
           return { flows }
         }),
 
-      setLaunchPref: (launchPref) => set({ launchPref })
+      setLaunchPref: (launchPref) => set({ launchPref }),
+
+      setTasksSuffixPref: (suffix) => set({ tasksSuffixPref: suffix.trim() })
     }),
     {
       name: 'hive-prd-flows',
       storage: createJSONStorage(() => localStorage),
       version: 1,
-      // The flows, the drafts and the remembered model persist; the form is closed in a new window.
+      // The flows, the drafts, the remembered model and the remembered tasks prompt suffix
+      // persist; the form is closed in a new window.
       partialize: (state) => ({
         flows: state.flows,
         drafts: state.drafts,
-        launchPref: state.launchPref
+        launchPref: state.launchPref,
+        tasksSuffixPref: state.tasksSuffixPref
       }),
       merge: (persisted, current) => {
         const saved = isRecord(persisted) ? persisted : {}
@@ -301,7 +328,8 @@ export const usePrdFlowStore = create<PrdFlowState>()(
           ...current,
           flows: readStoredFlows(saved.flows),
           drafts: readStoredDrafts(saved.drafts),
-          launchPref: isLaunchConfig(saved.launchPref) ? saved.launchPref : null
+          launchPref: isLaunchConfig(saved.launchPref) ? saved.launchPref : null,
+          tasksSuffixPref: typeof saved.tasksSuffixPref === 'string' ? saved.tasksSuffixPref : ''
         }
       }
     }

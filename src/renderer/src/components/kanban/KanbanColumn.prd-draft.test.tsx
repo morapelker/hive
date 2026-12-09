@@ -95,6 +95,7 @@ function seedDraft(ticketId = TICKET): void {
     prompt: 'A mode for writing code.',
     research: true,
     clarify: true,
+    tasksSuffix: '',
     launch: null,
     createdAt: 1_000,
     updatedAt: 1_000

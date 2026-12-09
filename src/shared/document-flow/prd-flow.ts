@@ -88,17 +88,25 @@ export interface TasksPromptInput {
   prefix: string
   /** Absolute path of the PRD the session wrote: ticket agents work in other checkouts. */
   prdPath: string
+  /**
+   * What the person wants added to the tasks prompt ("Tasks prompt suffix" in the form), as
+   * they typed it. Absent or blank: nothing is added.
+   */
+  suffix?: string
 }
 
 /**
  * The second prompt, sent into the same session once the PRD exists. The person's wording,
  * followed by what makes the document safe to cut into tickets (the extraction reads the
  * markup, not the rendered page: text a script renders, hidden text and ids glued together by
- * CSS alone do not reach it) and by where the PRD is for agents that work elsewhere.
+ * CSS alone do not reach it) and by where the PRD is for agents that work elsewhere. The
+ * person's suffix, when the form had one, is the last paragraph: their own preference for the
+ * tasks ("name them using letters rather than numbers") is read after everything the app asks for.
  */
 export function buildTasksPrompt(input: TasksPromptInput): string {
   const tasks = tasksFileName(input.prefix)
   const prd = prdFileName(input.prefix)
+  const suffix = input.suffix?.trim()
   return [
     `Perfect. lets create ${tasks} now. this should be a standalone html file, based on everything we've discussed.`,
     'it should contain a list of tickets, each being a task we need to implement in the road to implementing this entire project.',
@@ -117,7 +125,8 @@ export function buildTasksPrompt(input: TasksPromptInput): string {
     "by the time we're done with all tasks - this should be feature complete and verified",
     'write it as plain static html: the text of every ticket is in the markup itself, nothing is rendered by javascript and nothing is hidden or collapsed by default.',
     'give each ticket its own section that starts with a heading holding its serial number and its title as plain text (for example "T01 · Short title"), label its fields (Projects, Description, Dependencies, Verification), and write the dependencies as a comma-separated list of serial numbers, or "None".',
-    `the agents work in fresh checkouts where ${prd} is not present: wherever a ticket needs the PRD, refer to it by its absolute path, ${input.prdPath}`
+    `the agents work in fresh checkouts where ${prd} is not present: wherever a ticket needs the PRD, refer to it by its absolute path, ${input.prdPath}`,
+    ...(suffix ? [suffix] : [])
   ].join('\n\n')
 }
 

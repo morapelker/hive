@@ -1,7 +1,10 @@
 // "New PRD → orchestrator ticket": the form that starts a PRD flow (lib/prd-flow). The person
 // names the work and says what they want; "Start" hands both to startPrdFlow, which makes the
 // board ticket and starts its session, and the driver (hooks/usePrdFlowDriver) takes it from
-// there: the PRD, then the tasks document, then the orchestrator ticket made of it. "Save for
+// there: the PRD, then the tasks document, then the orchestrator ticket made of it. "Tasks
+// prompt suffix" is the person's own addition to the second of those prompts (the driver puts
+// it at the end of the tasks prompt once the PRD exists); it is kept with a draft and a flow,
+// and "Remember it for future PRD flows" makes every new form open with it. "Save for
 // later" starts nothing: savePrdFlowDraft keeps the answers as a draft on a ticket in To Do,
 // and the same form opens on that draft again (from its card) to edit it, save it once more or
 // start it. The form is opened through usePrdFlowStore's dialog state, by the To Do header's
@@ -77,6 +80,18 @@ function PrdFlowForm({
   // Both checkmarks are on in every new form: they are not remembered. A draft keeps its own.
   const [research, setResearch] = useState(draft?.research ?? true)
   const [clarify, setClarify] = useState(draft?.clarify ?? true)
+  // A new form opens with the suffix the person asked to have remembered; a draft keeps its own.
+  const [tasksSuffix, setTasksSuffix] = useState(() =>
+    draft ? draft.tasksSuffix : usePrdFlowStore.getState().tasksSuffixPref
+  )
+  // The checkmark is on when the suffix the form opened with is the remembered one. Left off,
+  // it changes nothing that is remembered: only unticking it forgets.
+  const [suffixWasRemembered] = useState(() => {
+    const remembered = usePrdFlowStore.getState().tasksSuffixPref
+    return remembered !== '' && (!draft || draft.tasksSuffix === remembered)
+  })
+  const [rememberSuffix, setRememberSuffix] = useState(suffixWasRemembered)
+  const rememberTasksSuffix = rememberSuffix ? true : suffixWasRemembered ? false : undefined
   // The agent and model start from the last choice made here (a draft's: the one it was saved
   // with); null is the app's default launch.
   const [launch, setLaunch] = useState<DocumentRunLaunchConfig | null>(() =>
@@ -167,6 +182,8 @@ function PrdFlowForm({
         prompt: prompt.trim(),
         research,
         clarify,
+        tasksSuffix: tasksSuffix.trim(),
+        rememberTasksSuffix,
         launch,
         ticketId: draft?.ticketId
       })
@@ -191,6 +208,8 @@ function PrdFlowForm({
     prompt,
     research,
     clarify,
+    tasksSuffix,
+    rememberTasksSuffix,
     launch,
     draft?.ticketId,
     closeDialog
@@ -209,6 +228,8 @@ function PrdFlowForm({
         prompt: prompt.trim(),
         research,
         clarify,
+        tasksSuffix: tasksSuffix.trim(),
+        rememberTasksSuffix,
         launch,
         // A draft's own ticket becomes the flow's.
         ticketId: draft?.ticketId
@@ -233,6 +254,8 @@ function PrdFlowForm({
     prompt,
     research,
     clarify,
+    tasksSuffix,
+    rememberTasksSuffix,
     launch,
     draft?.ticketId,
     closeDialog
@@ -320,6 +343,36 @@ function PrdFlowForm({
               data-testid="prd-flow-clarify-checkbox"
             />
             Ask me for clarifications
+          </label>
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="prd-flow-tasks-suffix" className={LABEL_CLASS}>
+            Tasks prompt suffix{' '}
+            <span className="font-normal text-muted-foreground">(optional)</span>
+          </label>
+          <Textarea
+            id="prd-flow-tasks-suffix"
+            data-testid="prd-flow-tasks-suffix-input"
+            placeholder="For the tasks - name them using letters rather than numbers"
+            value={tasksSuffix}
+            onChange={(event) => {
+              setTasksSuffix(event.target.value)
+              setStartError(null)
+            }}
+            rows={2}
+            className="resize-y"
+          />
+          <p className="text-[11px] leading-snug text-muted-foreground">
+            Added to the end of the prompt that asks for the tasks file, once the PRD is written.
+          </p>
+          <label className="flex items-center gap-2 text-[13px]">
+            <Checkbox
+              checked={rememberSuffix}
+              onCheckedChange={setRememberSuffix}
+              data-testid="prd-flow-remember-tasks-suffix-checkbox"
+            />
+            Remember it for future PRD flows
           </label>
         </div>
 
