@@ -32,6 +32,13 @@ import { isForceBoardMode } from '@/api/hive-enterprise/client'
 import { toast } from '@/lib/toast'
 import { isBaseInstance } from '@/lib/connection-project'
 import { toastPullSuccess } from '@/lib/pull-feedback'
+import { getSelectedConnectionGitMembers } from '@/lib/connection-git-view'
+import {
+  describePullAllBlocker,
+  pullAllBlocker,
+  pullAllConnectionMembers,
+  type ConnectionGitMember
+} from '@/lib/connection-push-pull'
 import { unwrapEnvelope } from '@/lib/ipc-envelope'
 import { systemApi } from '@/api/system-api'
 import { opencodeApi } from '@/api/opencode-api'
@@ -1240,8 +1247,9 @@ function getActiveWorktreePath(): string | null {
 /**
  * Where a pull lands: the worktree on screen, otherwise the base checkout of the project
  * selected in the sidebar — a project can be selected with none of its worktrees open, and
- * pulling it means pulling its base branch. A connection (or connection project) on screen has
- * several repositories and its own "Pull all": not a target here.
+ * pulling it means pulling its base branch. A connection on screen has several repositories:
+ * its pull is a "Pull all" (getConnectionPullMembers), and a connection project with no
+ * instance open has nothing to pull.
  */
 function getPullTargetPath(): string | null {
   const worktreePath = getActiveWorktreePath()
@@ -1257,8 +1265,36 @@ function getPullTargetPath(): string | null {
   return base?.path ?? (project.path || null)
 }
 
-/** Git pull from the keyboard shortcut or the Git menu. */
+/**
+ * The repositories a pull covers while a connection is on screen: the members its Changes panel
+ * lists, the ones its "Pull all" button pulls (the connection's worktrees, the members' base
+ * checkouts in the base git view). Null when no connection is on screen.
+ */
+function getConnectionPullMembers(): readonly ConnectionGitMember[] | null {
+  if (isDataProjectOpen()) return null
+  if (useWorktreeStore.getState().selectedWorktreeId) return null
+  const { selectedConnectionId } = useConnectionStore.getState()
+  if (!selectedConnectionId) return null
+  return getSelectedConnectionGitMembers() ?? []
+}
+
+/**
+ * Git pull from the keyboard shortcut or the Git menu: the worktree (or selected project) on
+ * screen, or every repository of the connection on screen, as its "Pull all" button does.
+ */
 function pullFromRemote(): void {
+  const connectionMembers = getConnectionPullMembers()
+  if (connectionMembers) {
+    const blocker = pullAllBlocker(connectionMembers)
+    if (blocker) {
+      // The button is disabled for the same reason; a key has to say why nothing happened
+      const reason = describePullAllBlocker(blocker)
+      if (reason) toast.error(reason)
+      return
+    }
+    void pullAllConnectionMembers(connectionMembers)
+    return
+  }
   const targetPath = getPullTargetPath()
   if (!targetPath) {
     toast.error('Please select a project or worktree first')
