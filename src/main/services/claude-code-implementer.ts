@@ -237,6 +237,11 @@ export class ClaudeCodeImplementer implements AgentSdkImplementer {
     string,
     Array<{ name: string; description: string; argumentHint: string }>
   >()
+  /** In-flight CLI probes for slash commands, per worktree path (see probeSlashCommands) */
+  private slashCommandProbes = new Map<
+    string,
+    Promise<Array<{ name: string; description: string; argumentHint: string }>>
+  >()
   /** Command filter service for evaluating tool use permissions */
   private commandFilterService = new CommandFilterService()
   /** Maps pending command approval requestIds to their resolution callbacks */
@@ -576,7 +581,18 @@ export class ClaudeCodeImplementer implements AgentSdkImplementer {
         role: 'user',
         timestamp: syntheticTimestamp,
         content: prompt,
-        parts: syntheticParts
+        parts: syntheticParts,
+        // With attachments, the CLI's echo of this message carries only the text
+        // blocks, joined without separators. Matching on that text lets the echo
+        // replace this placeholder instead of showing the message twice.
+        ...(contentBlocks
+          ? {
+              echoText: contentBlocks
+                .filter((block) => block.type === 'text' && typeof block.text === 'string')
+                .map((block) => block.text as string)
+                .join('')
+            }
+          : {})
       })
 
       // Fresh AbortController for this prompt turn. Captured in a local so the
@@ -1047,8 +1063,9 @@ export class ClaudeCodeImplementer implements AgentSdkImplementer {
                       candidate.role === 'user' &&
                       typeof candidate.id === 'string' &&
                       candidate.id.startsWith('user-') &&
-                      typeof candidate.content === 'string' &&
-                      candidate.content === translatedContent
+                      (candidate.echoText !== undefined
+                        ? candidate.echoText === translatedContent
+                        : candidate.content === translatedContent)
                     ) {
                       optimisticIndex = i
                       break
@@ -1057,6 +1074,20 @@ export class ClaudeCodeImplementer implements AgentSdkImplementer {
                 }
 
                 if (optimisticIndex >= 0) {
+                  // The echo has the attachments but not their names: keep the
+                  // names the user attached them with.
+                  const placeholderFiles = (
+                    (session.messages[optimisticIndex] as Record<string, unknown>).parts as
+                      | Array<Record<string, unknown>>
+                      | undefined
+                  )?.filter((part) => part.type === 'file')
+                  const echoFiles = (
+                    (translated as Record<string, unknown>).parts as Array<Record<string, unknown>>
+                  ).filter((part) => part.type === 'file')
+                  echoFiles.forEach((part, index) => {
+                    const name = placeholderFiles?.[index]?.filename
+                    if (typeof name === 'string') part.filename = name
+                  })
                   session.messages[optimisticIndex] = translated
                 } else {
                   session.messages.push(translated)
@@ -1975,8 +2006,96 @@ export class ClaudeCodeImplementer implements AgentSdkImplementer {
       }
     }
 
+    // 3. Nothing cached yet (no prompt has run in this worktree): ask the CLI
+    // directly, so a brand-new session can list skills before its first message.
+    const probed = await this.probeSlashCommands(worktreePath)
+    if (probed.length > 0) {
+      // A real turn may have cached a fresher list while the probe ran.
+      if (!this.cachedSlashCommands.get(worktreePath)?.length) {
+        this.cachedSlashCommands.set(worktreePath, probed)
+        this.persistCommandsToDb(worktreePath)
+      }
+      return this.cachedSlashCommands.get(worktreePath)!.map((cmd) => this.toHiveCommandFormat(cmd))
+    }
+
     log.info('listCommands: no cached commands', { worktreePath })
     return []
+  }
+
+  /**
+   * Start a throwaway CLI in streaming-input mode and read its command list.
+   * The CLI initializes (loading skills, commands and plugins) without any
+   * prompt, so this costs no API tokens. One probe per worktree at a time.
+   */
+  private probeSlashCommands(
+    worktreePath: string
+  ): Promise<Array<{ name: string; description: string; argumentHint: string }>> {
+    const running = this.slashCommandProbes.get(worktreePath)
+    if (running) return running
+
+    const probe = (async () => {
+      const abortController = new AbortController()
+      // Never yields: keeps stdin open so the CLI waits instead of exiting, and
+      // finishes once the probe is aborted.
+      const aborted = new Promise<IteratorResult<never, void>>((resolve) =>
+        abortController.signal.addEventListener(
+          'abort',
+          () => resolve({ done: true, value: undefined }),
+          { once: true }
+        )
+      )
+      const idleInput: AsyncIterable<never> = {
+        [Symbol.asyncIterator]: () => ({ next: () => aborted })
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let probeQuery: ClaudeQuery | undefined
+      try {
+        const sdk = await loadClaudeSDK()
+        probeQuery = sdk.query({
+          prompt: idleInput as never,
+          options: {
+            cwd: worktreePath,
+            abortController,
+            settingSources: ['user', 'project', 'local'],
+            env: {
+              ...process.env,
+              ...getUserEnvironmentVariables(this.dbService),
+              ...getClaudeApiProxyEnv()
+            },
+            ...(this.claudeBinaryPath ? { pathToClaudeCodeExecutable: this.claudeBinaryPath } : {})
+          }
+        }) as unknown as ClaudeQuery
+        if (!probeQuery.supportedCommands) return []
+        const commands = await Promise.race([
+          probeQuery.supportedCommands(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('timed out')), 30_000)
+          })
+        ])
+        log.info('listCommands: probed CLI for slash commands', {
+          worktreePath,
+          count: commands?.length ?? 0
+        })
+        return commands ?? []
+      } catch (err) {
+        log.warn('listCommands: slash command probe failed', {
+          worktreePath,
+          error: err instanceof Error ? err.message : String(err)
+        })
+        return []
+      } finally {
+        if (timer) clearTimeout(timer)
+        abortController.abort()
+        try {
+          probeQuery?.close()
+        } catch {
+          // Already closed
+        }
+      }
+    })().finally(() => this.slashCommandProbes.delete(worktreePath))
+
+    this.slashCommandProbes.set(worktreePath, probe)
+    return probe
   }
 
   private persistCommandsToDb(worktreePath: string, commands?: unknown[]): void {

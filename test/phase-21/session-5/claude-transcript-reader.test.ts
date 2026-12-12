@@ -298,6 +298,76 @@ describe('claude-transcript-reader', () => {
     })
   })
 
+  // 4b. Attached images and PDFs
+  describe('attachment translation', () => {
+    it('turns an attached image into a file part with a data URL', () => {
+      const entry = makeUserEntry({
+        message: {
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBOR' } },
+            { type: 'text', text: 'what is this' }
+          ]
+        }
+      })
+
+      const result = translateEntry(entry, 0) as any
+      expect(result.content).toBe('what is this')
+      expect(result.parts).toEqual([
+        { type: 'file', mime: 'image/png', url: 'data:image/png;base64,iVBOR', filename: 'image.png' },
+        { type: 'text', text: 'what is this' }
+      ])
+    })
+
+    it('turns an attached PDF into a file part', () => {
+      const part = translateContentBlock(
+        { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBER' } },
+        0,
+        undefined
+      )
+      expect(part).toEqual({
+        type: 'file',
+        mime: 'application/pdf',
+        url: 'data:application/pdf;base64,JVBER',
+        filename: 'document.pdf'
+      })
+    })
+
+    it('skips an image without inline base64 data', () => {
+      const part = translateContentBlock(
+        { type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } },
+        0,
+        undefined
+      )
+      expect(part).toBeNull()
+    })
+
+    it("hides the CLI's note about where it saved an image", async () => {
+      const note = makeUserEntry({
+        uuid: 'note-1',
+        isMeta: true,
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '[Image: source: /tmp/claude/abc/images/1.png]' }]
+        }
+      })
+      mockReadFile.mockResolvedValue(buildJsonl(makeUserEntry(), note, makeAssistantEntry()))
+
+      const result = await readClaudeTranscript('/path', 'sid')
+      expect(result.map((m: any) => m.id)).toEqual(['user-uuid-1', 'assistant-uuid-1'])
+    })
+
+    it('keeps the same text when the user typed it themselves', () => {
+      const typed = makeUserEntry({
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '[Image: source: /tmp/claude/abc/images/1.png]' }]
+        }
+      })
+      expect(translateEntry(typed, 0)).not.toBeNull()
+    })
+  })
+
   // 5. Tool use translation
   describe('tool use translation', () => {
     it('translates tool_use blocks into toolUse shape with status success', () => {
