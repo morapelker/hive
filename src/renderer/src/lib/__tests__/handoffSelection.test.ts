@@ -194,7 +194,12 @@ describe('resolveSessionCreationSelection', () => {
         'claude-code-cli': { providerID: 'claude-code', modelID: 'fable', variant: 'high' }
       },
       defaultModels: {
-        build: { agentSdk: 'codex', providerID: 'codex', modelID: 'gpt-6-astra', variant: 'high' },
+        build: {
+          agentSdk: 'codex',
+          providerID: 'codex',
+          modelID: 'gpt-6.3-astra',
+          variant: 'high'
+        },
         plan: null,
         ask: null,
         review: null

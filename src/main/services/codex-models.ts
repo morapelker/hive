@@ -16,7 +16,8 @@ const CODEX_EFFORT_VARIANTS: Record<string, Record<string, never>> = {
   low: {}
 }
 
-// gpt-5.6/gpt-6/gpt-6.1 efforts (wire values from codex models.json): luna stops at max, sol/terra/astra add ultra.
+// gpt-5.6 / gpt-6 / gpt-6.1 / gpt-6.3 efforts (wire values from codex models.json): luna stops
+// at max, sol/terra/astra add ultra.
 const CODEX_EFFORT_VARIANTS_MAX: Record<string, Record<string, never>> = {
   max: {},
   ...CODEX_EFFORT_VARIANTS
@@ -37,8 +38,8 @@ export const CODEX_MODELS: CodexModelInfo[] = [
     defaultVariant: 'high'
   },
   {
-    id: 'gpt-6-astra',
-    name: 'GPT-6 Astra',
+    id: 'gpt-6.3-astra',
+    name: 'GPT-6.3 Astra',
     limit: { context: 372000, output: 32000 },
     variants: CODEX_EFFORT_VARIANTS_ULTRA,
     defaultVariant: 'high'
@@ -145,16 +146,18 @@ export function getCodexModelInfo(
 export const CODEX_MODEL_ALIASES: Record<string, string> = {
   '6.1-sol': 'gpt-6.1-sol',
   'gpt-6.1': 'gpt-6.1-sol',
-  '6-astra': 'gpt-6-astra',
-  'gpt-6': 'gpt-6-astra',
+  '6.3-astra': 'gpt-6.3-astra',
+  'gpt-6': 'gpt-6.3-astra',
   '6-luna': 'gpt-6-luna',
   '5.6-terra': 'gpt-5.6-terra',
-  // Sol moved gpt-5.6 -> gpt-6 -> gpt-6.1; keep persisted selections working.
+  // Sol moved from gpt-5.6 to gpt-6 and then to gpt-6.1, Astra from gpt-6 to gpt-6.3, Luna
+  // from gpt-5.6 to gpt-6; keep persisted selections working.
   '6-sol': 'gpt-6.1-sol',
   'gpt-6-sol': 'gpt-6.1-sol',
   '5.6-sol': 'gpt-6.1-sol',
   'gpt-5.6-sol': 'gpt-6.1-sol',
-  // Luna moved from gpt-5.6 to gpt-6.
+  '6-astra': 'gpt-6.3-astra',
+  'gpt-6-astra': 'gpt-6.3-astra',
   '5.6-luna': 'gpt-6-luna',
   'gpt-5.6-luna': 'gpt-6-luna',
   '5.5': 'gpt-5.5',
