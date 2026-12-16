@@ -54,6 +54,7 @@ vi.mock('@/lib/connection-push-pull', () => ({
 vi.mock('@/lib/toast', () => ({ toast: toastMocks }))
 
 import {
+  TICKET_BASE_PULL_CONCURRENCY,
   TICKET_BASE_PULL_HOLD_MS,
   TICKET_BASE_PULL_LEAVE_MS,
   TICKET_BASE_PULL_MAX_HOLD_MS,
@@ -219,7 +220,7 @@ describe('pullTicketBase', () => {
     expect(shown()?.repos[0]).toMatchObject({ worktreePath: '/web', branch: 'develop' })
   })
 
-  it('pulls every member of a connection project, one after the other', async () => {
+  it('pulls every member of a connection project at once, each row finishing on its own', async () => {
     projects.projects = [{ id: 'proj-store', name: 'Storefront', path: '', kind: 'connection' }]
     connectionProject.loadBaseInstanceConnection.mockResolvedValue({
       id: 'base',
@@ -247,25 +248,60 @@ describe('pullTicketBase', () => {
       ['Types', 'develop']
     ])
     expect(statuses()).toEqual(['pulling', 'pulling', 'pulling'])
-    expect(git.pull.mock.calls).toEqual([['/web']])
+    // None waits for another
+    expect(git.pull.mock.calls).toEqual([['/web'], ['/api'], ['/types']])
     // "Pull all" is held while it runs
     expect(connectionGit.setConnectionGitBusy).toHaveBeenLastCalledWith('pull', true)
 
+    // The last one answers first: its row alone changes
+    types.resolve(brought(1, 2, 14, 3))
+    await settleAsync()
+    expect(statuses()).toEqual(['pulling', 'pulling', 'updated'])
+    expect(shown()?.phase).toBe('pulling')
+
     web.resolve(brought(4, 9, 180, 22))
     await settleAsync()
-    expect(statuses()).toEqual(['updated', 'pulling', 'pulling'])
+    expect(statuses()).toEqual(['updated', 'pulling', 'updated'])
     expect(shown()?.phase).toBe('pulling')
-    expect(git.pull.mock.calls).toEqual([['/web'], ['/api']])
 
     api.resolve(upToDate)
-    await settleAsync()
-    expect(statuses()).toEqual(['updated', 'up-to-date', 'pulling'])
-
-    types.resolve(brought(1, 2, 14, 3))
     await pulling
     expect(statuses()).toEqual(['updated', 'up-to-date', 'updated'])
     expect(shown()?.phase).toBe('done')
     expect(connectionGit.setConnectionGitBusy).toHaveBeenLastCalledWith('pull', false)
+  })
+
+  it('pulls no more than a few repositories at a time, starting the next as one ends', async () => {
+    const paths = ['/r1', '/r2', '/r3', '/r4', '/r5', '/r6']
+    projects.projects = [{ id: 'proj-store', name: 'Storefront', path: '', kind: 'connection' }]
+    connectionProject.loadBaseInstanceConnection.mockResolvedValue({
+      id: 'base',
+      members: paths.map((path, i) => member(`proj-${i}`, `Repo ${i + 1}`, path, 'main'))
+    })
+    const answers = paths.map(() => deferred<PullAnswer>())
+    for (const answer of answers) git.pull.mockReturnValueOnce(answer.promise)
+
+    const pulling = pullTicketBase(source({ projectId: 'proj-store' }))
+    await settleAsync()
+
+    expect(TICKET_BASE_PULL_CONCURRENCY).toBe(4)
+    expect(git.pull.mock.calls).toEqual([['/r1'], ['/r2'], ['/r3'], ['/r4']])
+    // The ones that wait their turn spin like the rest
+    expect(statuses()).toEqual(Array(6).fill('pulling'))
+
+    answers[2].resolve(upToDate)
+    await settleAsync()
+    expect(git.pull.mock.calls).toEqual([['/r1'], ['/r2'], ['/r3'], ['/r4'], ['/r5']])
+    expect(statuses()).toEqual(['pulling', 'pulling', 'up-to-date', 'pulling', 'pulling', 'pulling'])
+
+    answers[0].resolve(upToDate)
+    await settleAsync()
+    expect(git.pull).toHaveBeenCalledTimes(6)
+
+    for (const answer of answers) answer.resolve(upToDate)
+    await pulling
+    expect(statuses()).toEqual(Array(6).fill('up-to-date'))
+    expect(shown()?.phase).toBe('done')
   })
 
   it("pulls the base checkouts of the member projects for a ticket that runs on a connection", async () => {

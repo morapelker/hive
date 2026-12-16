@@ -21,6 +21,11 @@ const pendingForcedFileStatusLoads = new Map<string, Promise<void>>()
 const pendingForcedBranchInfoLoads = new Map<string, Promise<void>>()
 const lastFileStatusLoad = new Map<string, number>()
 const lastBranchInfoLoad = new Map<string, number>()
+/**
+ * Pulls under way. Several can run at once (a ticket's base-branch pull
+ * covers every repository of a connection): `isPulling` holds until the last of them has ended.
+ */
+let pullsInFlight = 0
 const LOAD_TTL_MS = 2500
 
 // Git status types matching main process
@@ -799,6 +804,7 @@ export const useGitStore = create<GitStoreState>()((set, get) => ({
 
   // Pull from remote
   pull: async (worktreePath: string, remote?: string, branch?: string, rebase?: boolean) => {
+    pullsInFlight += 1
     set({ isPulling: true, error: null })
     try {
       let result: Awaited<ReturnType<typeof gitApi.pull>> & { cancelled?: boolean } =
@@ -829,7 +835,9 @@ export const useGitStore = create<GitStoreState>()((set, get) => ({
       set({ error: errMessage })
       return { success: false, error: errMessage }
     } finally {
-      set({ isPulling: false })
+      // Not the first to end of several: the others are still pulling
+      pullsInFlight = Math.max(0, pullsInFlight - 1)
+      if (pullsInFlight === 0) set({ isPulling: false })
     }
   }
 }))

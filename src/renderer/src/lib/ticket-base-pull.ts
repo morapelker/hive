@@ -5,9 +5,9 @@
 //
 // What is pulled is what the pull shortcut pulls with the project's base selected, and what
 // "Pull all" pulls in a connection's base git view: the base checkout of the ticket's project,
-// or, for a ticket of a connection, the base checkout of every member project, one after the
-// other. The state lives here and not in the card, so a card that leaves the board mid-pull
-// (a filter, another board) finds its pull when it is back.
+// or, for a ticket of a connection, the base checkout of every member project, a few at a time
+// (TICKET_BASE_PULL_CONCURRENCY). The state lives here and not in the card, so a card that
+// leaves the board mid-pull (a filter, another board) finds its pull when it is back.
 import { create } from 'zustand'
 import { resolveConnectionGitMembers } from '@/lib/connection-git-view'
 import { loadBaseInstanceConnection } from '@/lib/connection-project'
@@ -65,6 +65,13 @@ export const TICKET_BASE_PULL_LEAVE_MS = 240
 export const TICKET_BASE_PULL_RELEASE_MS = 500
 /** However long the pointer rests on the card: a card can go from under it with no mouse-leave. */
 export const TICKET_BASE_PULL_MAX_HOLD_MS = 60_000
+/**
+ * How many repositories of a connection are pulled at once. Git locks per repository, so pulls
+ * of different ones do not wait on each other, and the wait is the slowest one's instead of
+ * their sum. The cap keeps a large connection from opening a dozen connections to the remote,
+ * and as many sign-in prompts, at the same moment.
+ */
+export const TICKET_BASE_PULL_CONCURRENCY = 4
 
 export interface TicketBasePullSource {
   ticketKey: string
@@ -109,7 +116,7 @@ async function connectionBaseTargets(connectionId: string): Promise<PullTarget[]
 }
 
 /**
- * The checkouts a ticket's pull covers, in the order they are pulled:
+ * The checkouts a ticket's pull covers, in the order of their rows:
  *
  *   ticket of a connection project   the members of its base instance (each member project's
  *                                    base checkout)
@@ -380,11 +387,20 @@ export async function pullTicketBase(source: TicketBasePullSource): Promise<void
   const several = targets.length > 1
   if (several) setConnectionGitBusy('pull', true)
   try {
-    for (let index = 0; index < targets.length; index++) {
-      const outcome = await pullOne(targets[index])
-      run.repos = run.repos.map((repo, i) => (i === index ? { ...repo, ...outcome } : repo))
-      if (index < targets.length - 1) publish(run, 'pulling')
+    // Each lane takes the next repository nobody has started, until none is left
+    let next = 0
+    const lane = async (): Promise<void> => {
+      while (next < targets.length) {
+        const index = next++
+        const outcome = await pullOne(targets[index])
+        run.repos = run.repos.map((repo, i) => (i === index ? { ...repo, ...outcome } : repo))
+        // The last answer is shown as the result, below
+        if (run.repos.some((repo) => repo.status === 'pulling')) publish(run, 'pulling')
+      }
     }
+    await Promise.all(
+      Array.from({ length: Math.min(TICKET_BASE_PULL_CONCURRENCY, targets.length) }, () => lane())
+    )
   } finally {
     if (several) setConnectionGitBusy('pull', false)
     runs.delete(runKey)
