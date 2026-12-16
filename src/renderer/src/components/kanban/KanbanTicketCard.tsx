@@ -55,6 +55,8 @@ import { ticketPillBaseClass, ticketPillClass } from './pill'
 import { TicketModelBadge } from './TicketModelBadge'
 import { TicketKeyBadge } from './TicketKeyBadge'
 import { TicketPermissionGutter } from './TicketPermissionGutter'
+import { TicketBasePullLedger } from './TicketBasePullLedger'
+import { PROJECT_TAG_COLORS } from './project-tag-colors'
 import { ticketPermissionKindOf, type TicketPermissionKind } from './ticket-permission'
 import { UpdateStatusModal } from './UpdateStatusModal'
 import { RemoteTerminalDialog } from './RemoteTerminalDialog'
@@ -76,6 +78,7 @@ import { useRemoteLaunchStore } from '@/stores/useRemoteLaunchStore'
 import { systemApi } from '@/api/system-api'
 import { ProviderIcon, getProviderLabel } from '@/components/ui/provider-icon'
 import { toast } from '@/lib/toast'
+import { holdTicketBasePull, pullTicketBase, ticketBasePullKey } from '@/lib/ticket-base-pull'
 import { continueTicketSession } from '@/lib/session-followup'
 import {
   ContextMenu,
@@ -232,20 +235,6 @@ import {
 import { dbApi } from '@/api/db-api'
 import type { KanbanTicket, TicketMark } from '../../../../main/db/types'
 
-// ── Project tag color palette ──────────────────────────────────────
-// Desaturated identity hues (orca mockup) — no violet/indigo so brand-ish
-// purple never appears as chrome next to the plan-mode violet pills.
-const PROJECT_TAG_COLORS = [
-  '#6ea8dc', // blue
-  '#d4b962', // gold
-  '#c98ba8', // rose
-  '#e08a5e', // orange
-  '#7cc4a0', // sage
-  '#6ec4c4', // teal
-  '#d49a7c', // clay
-  '#9a9a9a', // neutral
-]
-
 /** Deterministic color for a project within a connection's project list. */
 function getProjectColor(projectId: string, connectionProjectIds: string[]): string {
   const idx = connectionProjectIds.indexOf(projectId)
@@ -326,6 +315,8 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
   // The ticket of a document run: a ticket like any other on the board (drag, merge on Done),
   // but it shows the run and opens the run dashboard; it has no session to launch or continue.
   const documentRunId = documentRunIdOf(ticket)
+  // The pull of the project's base branch this card shows (⌘ + middle-click), if any
+  const basePullKey = ticketBasePullKey(ticket)
   const isDocumentRunTicket = documentRunId !== null
   // The ticket's PRD flow: this app keeps it on this Mac, by the ticket's id.
   const prdFlow = useTicketPrdFlow(ticket.id)
@@ -1456,14 +1447,29 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
       decorateGhost: decorateGhostForProject
     })
 
-  // ── Middle-click — select attached worktree (same as sidebar) ─
+  // ── Middle-click — select attached worktree (same as sidebar); with ⌘ (Ctrl
+  // elsewhere) — pull the base branch of the ticket's project ─
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       rightDragMouseDown(e)
       archiveDragMouseDown(e)
       if (e.button !== 1) return            // only middle-click
-      if (!ticket.worktree_id) return        // no-op for unassigned tickets
       if (isArchived) return                 // no-op for archived tickets
+      // ⌘ + middle-click: pull the base branch of the ticket's project (on a connection, of
+      // every member project), and say how it goes in the band at the card's foot
+      // (TicketBasePullLedger). The pointer is on the card, so the result waits for it to leave.
+      if (e.metaKey || e.ctrlKey) {
+        e.preventDefault()                   // suppress browser auto-scroll
+        void pullTicketBase({
+          ticketKey: basePullKey,
+          projectId: ticket.project_id,
+          connectionId: connectionId ?? ticketConnectionId ?? null,
+          onWorktree: !!ticket.worktree_id,
+          held: true
+        })
+        return
+      }
+      if (!ticket.worktree_id) return        // no-op for unassigned tickets
       e.preventDefault()                     // suppress browser auto-scroll
 
       // Select worktree — same as sidebar's WorktreeItem.handleClick
@@ -1482,22 +1488,28 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
       isPinnedMode,
       recordBoardTelegramTarget,
       rightDragMouseDown,
-      archiveDragMouseDown
+      archiveDragMouseDown,
+      basePullKey,
+      connectionId,
+      ticketConnectionId
     ]
   )
 
   const handleMouseEnter = useCallback(() => {
+    // The result of a base-branch pull stays on the card while the pointer is on it
+    holdTicketBasePull(basePullKey, true)
     if (isBlocked) {
       useKanbanStore.getState().setHoveredBlockedTicketRef({
         projectId: ticket.project_id,
         ticketId: ticket.id
       })
     }
-  }, [isBlocked, ticket.id, ticket.project_id])
+  }, [isBlocked, ticket.id, ticket.project_id, basePullKey])
 
   const handleMouseLeave = useCallback(() => {
+    holdTicketBasePull(basePullKey, false)
     useKanbanStore.getState().setHoveredBlockedTicketRef(null)
-  }, [])
+  }, [basePullKey])
 
   // Merged behaves like Done for archive/delete affordances — merged tickets
   // are archivable and surface in Done's archived section
@@ -2894,6 +2906,14 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                 {ticketLaunchLabel(launchPhase)}
               </div>
             )}
+            {/* ⌘ + middle-click pulled the base branch of the ticket's project: the band at the
+                card's foot, one row per repository, until its result has been read. */}
+            <TicketBasePullLedger
+              ticketKey={basePullKey}
+              elite={isDocumentRunTicket}
+              flush
+              squareBottom={isShellCommandTicket}
+            />
               </div>
             </PopoverAnchor>
           </ContextMenuTrigger>

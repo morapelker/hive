@@ -56,6 +56,19 @@ export function findBaseInstanceConnection(projectId: string): ConnectionRecord 
 }
 
 /**
+ * The base instance of a connection project, read from the server when this page has not got
+ * it: not loaded yet, or only just made by the backend (listing heals a missing base).
+ */
+export async function loadBaseInstanceConnection(
+  projectId: string
+): Promise<ConnectionRecord | null> {
+  const known = findBaseInstanceConnection(projectId)
+  if (known) return known
+  await useConnectionStore.getState().loadConnections()
+  return findBaseInstanceConnection(projectId)
+}
+
+/**
  * Sidebar/picker label for a base instance: the distinct member default branch
  * names ("main", or "main + master"), mirroring how a default worktree shows its
  * branch name rather than a connection-style "proj-a + proj-b".
