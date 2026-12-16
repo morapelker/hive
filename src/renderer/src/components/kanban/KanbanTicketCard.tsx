@@ -315,7 +315,8 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
   // The ticket of a document run: a ticket like any other on the board (drag, merge on Done),
   // but it shows the run and opens the run dashboard; it has no session to launch or continue.
   const documentRunId = documentRunIdOf(ticket)
-  // The pull of the project's base branch this card shows (⌘ + middle-click), if any
+  // The pull of the project's base branch this card shows (⌘ + middle-click, or ⌥ +
+  // right-click), if any
   const basePullKey = ticketBasePullKey(ticket)
   const isDocumentRunTicket = documentRunId !== null
   // The ticket's PRD flow: this app keeps it on this Mac, by the ticket's id.
@@ -1447,26 +1448,57 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
       decorateGhost: decorateGhostForProject
     })
 
+  // The right button went down with ⌥ held: that press pulled the base branch
+  const basePullPressRef = useRef(false)
+  const handleContextMenuCapture = useCallback(
+    (e: React.MouseEvent) => {
+      // The right-click that came with ⌥ pulled the base branch (handleMouseDown): it opens
+      // no menu. Its contextmenu comes on the press on macOS and after the release elsewhere.
+      if (basePullPressRef.current) {
+        basePullPressRef.current = false
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+      rightDragContextMenuCapture(e)
+    },
+    [rightDragContextMenuCapture]
+  )
+
+  // ⌘ + middle-click and ⌥ + right-click: pull the base branch of the ticket's project (on a
+  // connection, of every member project), and say how it goes in the band at the card's foot
+  // (TicketBasePullLedger). The pointer is on the card, so the result waits for it to leave.
+  const pullBaseFromPointer = useCallback(() => {
+    void pullTicketBase({
+      ticketKey: basePullKey,
+      projectId: ticket.project_id,
+      connectionId: connectionId ?? ticketConnectionId ?? null,
+      onWorktree: !!ticket.worktree_id,
+      held: true
+    })
+  }, [basePullKey, ticket.project_id, ticket.worktree_id, connectionId, ticketConnectionId])
+
   // ── Middle-click — select attached worktree (same as sidebar); with ⌘ (Ctrl
-  // elsewhere) — pull the base branch of the ticket's project ─
+  // elsewhere), or a right-click with ⌥ (for a mouse or trackpad with no middle button) —
+  // pull the base branch of the ticket's project ─
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
+      // ⌥ + right-click is ⌘ + middle-click: the press is neither the start of a right-drag
+      // nor a request for the menu (handleContextMenuCapture swallows the contextmenu of this
+      // press). Any press sets the note afresh, so one whose contextmenu never came cannot
+      // swallow a later right-click's. An archived ticket has no such gesture: its menu opens.
+      basePullPressRef.current = e.button === 2 && e.altKey && !isArchived
+      if (basePullPressRef.current) {
+        pullBaseFromPointer()
+        return
+      }
       rightDragMouseDown(e)
       archiveDragMouseDown(e)
       if (e.button !== 1) return            // only middle-click
       if (isArchived) return                 // no-op for archived tickets
-      // ⌘ + middle-click: pull the base branch of the ticket's project (on a connection, of
-      // every member project), and say how it goes in the band at the card's foot
-      // (TicketBasePullLedger). The pointer is on the card, so the result waits for it to leave.
       if (e.metaKey || e.ctrlKey) {
         e.preventDefault()                   // suppress browser auto-scroll
-        void pullTicketBase({
-          ticketKey: basePullKey,
-          projectId: ticket.project_id,
-          connectionId: connectionId ?? ticketConnectionId ?? null,
-          onWorktree: !!ticket.worktree_id,
-          held: true
-        })
+        pullBaseFromPointer()
         return
       }
       if (!ticket.worktree_id) return        // no-op for unassigned tickets
@@ -1489,9 +1521,7 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
       recordBoardTelegramTarget,
       rightDragMouseDown,
       archiveDragMouseDown,
-      basePullKey,
-      connectionId,
-      ticketConnectionId
+      pullBaseFromPointer
     ]
   )
 
@@ -2009,7 +2039,7 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                 onDragEnd={handleDragEnd}
                 onClick={handleClick}
                 onMouseDown={handleMouseDown}
-                onContextMenuCapture={rightDragContextMenuCapture}
+                onContextMenuCapture={handleContextMenuCapture}
                 onMouseEnter={handleMouseEnter}
                 onMouseLeave={handleMouseLeave}
                 className={cn(
@@ -2906,8 +2936,9 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                 {ticketLaunchLabel(launchPhase)}
               </div>
             )}
-            {/* ⌘ + middle-click pulled the base branch of the ticket's project: the band at the
-                card's foot, one row per repository, until its result has been read. */}
+            {/* ⌘ + middle-click (or ⌥ + right-click) pulled the base branch of the ticket's
+                project: the band at the card's foot, one row per repository, until its result
+                has been read. */}
             <TicketBasePullLedger
               ticketKey={basePullKey}
               elite={isDocumentRunTicket}

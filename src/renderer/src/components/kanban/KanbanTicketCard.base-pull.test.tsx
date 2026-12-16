@@ -1,10 +1,11 @@
 /**
  * ⌘ + middle-click on a ticket (Ctrl elsewhere) pulls the base branch of the ticket's project
  * and shows how it goes in the band at the card's foot. Middle-click alone keeps selecting the
- * ticket's worktree.
+ * ticket's worktree. ⌥ + right-click is the same pull, for a mouse with no middle button; a
+ * right-click alone keeps opening the card's menu.
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { KanbanTicket } from '../../../../main/db/types'
 
 const { pullTicketBase, holdTicketBasePull } = vi.hoisted(() => ({
@@ -156,5 +157,123 @@ describe('KanbanTicketCard: ⌘ + middle-click pulls the base branch', () => {
     expect(holdTicketBasePull).toHaveBeenLastCalledWith('project-1:ticket-1', true)
     fireEvent.mouseLeave(card())
     expect(holdTicketBasePull).toHaveBeenLastCalledWith('project-1:ticket-1', false)
+  })
+})
+
+// See ProjectItem.shell-commands.test.tsx: jsdom cannot answer floating-ui's top-layer probes
+const TOP_LAYER_PROBES = new Set([':popover-open', ':modal'])
+const originalMatches = Element.prototype.matches
+
+const menu = (): HTMLElement | null => document.querySelector<HTMLElement>('[role="menu"]')
+
+describe('KanbanTicketCard: ⌥ + right-click pulls the base branch', () => {
+  beforeAll(() => {
+    Element.prototype.matches = function (this: Element, selectors: string): boolean {
+      return TOP_LAYER_PROBES.has(selectors) ? false : originalMatches.call(this, selectors)
+    }
+  })
+
+  afterAll(() => {
+    Element.prototype.matches = originalMatches
+  })
+
+  afterEach(() => {
+    // A right-button press a test left down
+    fireEvent.mouseUp(window, { button: 2 })
+    cleanup()
+    resetTicketBasePullsForTests()
+    pullTicketBase.mockClear()
+    holdTicketBasePull.mockClear()
+    vi.restoreAllMocks()
+  })
+
+  it('asks for the same pull as ⌘ + middle-click', () => {
+    render(<KanbanTicketCard ticket={makeTicket({ worktree_id: 'wt-1' })} connectionId="conn-1" />)
+
+    fireEvent.mouseDown(card(), { button: 2, altKey: true })
+
+    expect(pullTicketBase).toHaveBeenCalledExactlyOnceWith({
+      ticketKey: 'project-1:ticket-1',
+      projectId: 'project-1',
+      connectionId: 'conn-1',
+      onWorktree: true,
+      held: true
+    })
+  })
+
+  it('opens no menu, on the press (macOS) or after the release (elsewhere)', () => {
+    render(<KanbanTicketCard ticket={makeTicket()} />)
+
+    // macOS: contextmenu comes with the press
+    fireEvent.mouseDown(card(), { button: 2, altKey: true })
+    expect(fireEvent.contextMenu(card(), { button: 2, altKey: true })).toBe(false)
+    fireEvent.mouseUp(window, { button: 2, altKey: true })
+    expect(menu()).toBeNull()
+
+    // Elsewhere: after the release, by when ⌥ may be up again
+    fireEvent.mouseDown(card(), { button: 2, altKey: true })
+    fireEvent.mouseUp(window, { button: 2 })
+    expect(fireEvent.contextMenu(card(), { button: 2 })).toBe(false)
+    expect(menu()).toBeNull()
+
+    expect(pullTicketBase).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts no right-drag', () => {
+    // jsdom has no elementFromPoint, which the right-drag asks for the column under the pointer
+    const hadElementFromPoint = 'elementFromPoint' in document
+    const elementFromPoint = document.elementFromPoint
+    document.elementFromPoint = () => null
+    onTestFinished(() => {
+      fireEvent.mouseUp(window, { button: 2 })
+      if (hadElementFromPoint) document.elementFromPoint = elementFromPoint
+      else delete (document as Partial<Document>).elementFromPoint
+    })
+    render(<KanbanTicketCard ticket={makeTicket()} />)
+
+    fireEvent.mouseDown(card(), { button: 2, altKey: true, clientX: 10, clientY: 10 })
+    fireEvent.mouseMove(window, { clientX: 120, clientY: 90 })
+    expect(document.body.style.cursor).not.toBe('grabbing')
+
+    // The same move after a right press without ⌥ is a drag
+    fireEvent.mouseUp(window, { button: 2 })
+    fireEvent.mouseDown(card(), { button: 2, clientX: 10, clientY: 10 })
+    fireEvent.mouseMove(window, { clientX: 120, clientY: 90 })
+    expect(document.body.style.cursor).toBe('grabbing')
+  })
+
+  it('leaves the right-click that follows to the menu', () => {
+    render(<KanbanTicketCard ticket={makeTicket()} />)
+
+    fireEvent.mouseDown(card(), { button: 2, altKey: true })
+    fireEvent.contextMenu(card(), { button: 2, altKey: true })
+    fireEvent.mouseUp(window, { button: 2, altKey: true })
+
+    fireEvent.mouseDown(card(), { button: 2 })
+    fireEvent.contextMenu(card(), { button: 2 })
+    fireEvent.mouseUp(window, { button: 2 })
+
+    expect(menu()).not.toBeNull()
+    expect(pullTicketBase).toHaveBeenCalledTimes(1)
+  })
+
+  it('pulls nothing on a right-click without ⌥, or on a click with it', () => {
+    render(<KanbanTicketCard ticket={makeTicket()} />)
+
+    fireEvent.mouseDown(card(), { button: 2 })
+    fireEvent.mouseUp(window, { button: 2 })
+    fireEvent.mouseDown(card(), { button: 0, altKey: true })
+
+    expect(pullTicketBase).not.toHaveBeenCalled()
+  })
+
+  it('pulls nothing for an archived ticket, whose menu still opens', () => {
+    render(<KanbanTicketCard ticket={makeTicket()} isArchived />)
+
+    fireEvent.mouseDown(card(), { button: 2, altKey: true })
+    fireEvent.contextMenu(card(), { button: 2, altKey: true })
+
+    expect(menu()).not.toBeNull()
+    expect(pullTicketBase).not.toHaveBeenCalled()
   })
 })
