@@ -2118,6 +2118,8 @@ export const useKanbanStore = create<KanbanState>()(
       syncTicketWithSession: (sessionId: string, event: KanbanSessionEvent) => {
         // Find all tickets across all projects referencing this session
         const allTickets = get().tickets
+        // An 'implement' the armed auto-approve answered: nobody prompted the session
+        let planAutoApproved = false
         for (const [projectId, tickets] of allTickets.entries()) {
           for (const ticket of tickets) {
             if (ticket.current_session_id !== sessionId) continue
@@ -2294,6 +2296,7 @@ export const useKanbanStore = create<KanbanState>()(
               case 'implement': {
                 // Plan approved from session view — clear plan_ready, set mode to
                 // build, and consume the one-shot auto-approve flag.
+                if (ticket.auto_approve_plan) planAutoApproved = true
                 if (ticket.plan_ready || ticket.mode !== 'build' || ticket.auto_approve_plan) {
                   get()
                     .updateTicket(ticket.id, projectId, {
@@ -2399,6 +2402,20 @@ export const useKanbanStore = create<KanbanState>()(
         }
         if (event.type === 'implement') {
           pendingImplementReopens.set(sessionId, new Set(allTickets.keys()))
+        }
+        // A follow-up prompt is a board prompt like the one that launched the ticket: pin per
+        // the auto-pin setting, so the ticket it puts back to work shows on the pinned board
+        // (a project unpinned since, say with "Archive & Unpin", returns to it). Plan feedback
+        // typed into a CLI terminal ('plan_followup') arrives here as the explicit
+        // session_working that follows it. The pin goes by the session's tickets in the
+        // database, so a project whose board is not loaded is pinned too.
+        if (
+          (event.type === 'session_working' && event.explicitSend === true) ||
+          (event.type === 'implement' && !planAutoApproved)
+        ) {
+          import('@/lib/auto-pin')
+            .then(({ autoPinForSessionFollowup }) => autoPinForSessionFollowup(sessionId))
+            .catch(() => {})
         }
         // The run ended or its status was cleared (canceled dispatch,
         // interrupt, teardown) — any not-yet-recovered reopen is moot, and a

@@ -455,7 +455,7 @@ export function SettingsGeneral(): React.JSX.Element {
         <p className="text-xs text-muted-foreground">
           {forceBoardMode
             ? 'Set to Root branch by your organization (Force board mode)'
-            : 'When a board action sends a prompt for a ticket, automatically pin the project so its tickets appear on the pinned board. Root branch pins the base worktree; Current branch pins the worktree the session was sent on.'}
+            : 'When a prompt is sent for a ticket (a fresh one from the board, or a follow-up that puts the ticket back in progress), automatically pin the project so its tickets appear on the pinned board. Root branch pins the base worktree; Current branch pins the worktree the session was sent on.'}
         </p>
         <div className="flex gap-2" role="radiogroup" data-testid="auto-pin-mode">
           {AUTO_PIN_MODE_OPTIONS.map((option) => {

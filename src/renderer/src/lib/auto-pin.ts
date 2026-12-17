@@ -5,6 +5,8 @@ import { useProjectStore } from '@/stores/useProjectStore'
 import { useConnectionStore } from '@/stores/useConnectionStore'
 import { isForceBoardMode } from '@/api/hive-enterprise/client'
 import { findBaseInstanceConnection } from '@/lib/connection-project'
+import { kanbanApi } from '@/api/kanban-api'
+import { dbApi } from '@/api/db-api'
 
 type AutoPinSettings = Pick<
   AppSettings,
@@ -66,6 +68,74 @@ export async function autoPinForBoardPrompt(target: AutoPinTarget): Promise<void
   } catch (err) {
     console.error('[auto-pin] failed to auto-pin for board prompt:', err)
   }
+}
+
+/** Where a session runs: what 'current-branch' mode pins. */
+type SessionCheckout = { worktree_id: string | null; connection_id: string | null }
+
+async function findSessionCheckout(sessionId: string): Promise<SessionCheckout | null> {
+  // Loaded on demand: the session store is heavy, and callers of the launch-time pin above
+  // never need it.
+  const { useSessionStore } = await import('@/stores/useSessionStore')
+  return (
+    useSessionStore.getState().getSessionById(sessionId) ??
+    (await dbApi.session.get<SessionCheckout>(sessionId))
+  )
+}
+
+async function pinForSessionFollowup(sessionId: string): Promise<void> {
+  try {
+    const mode = resolveAutoPinMode(useSettingsStore.getState())
+    if (mode === 'off') return
+    // The database, not the board's loaded tickets: the project may be off the pinned board
+    // with its own board never opened, which is exactly when the pin is wanted.
+    const linked = await kanbanApi.ticket.getBySession<{
+      project_id: string
+      archived_at: string | null
+    }>(sessionId)
+    const projectIds = new Set(
+      linked.filter((ticket) => !ticket.archived_at).map((ticket) => ticket.project_id)
+    )
+    if (projectIds.size === 0) return
+    const session = mode === 'current-branch' ? await findSessionCheckout(sessionId) : null
+    await Promise.all(
+      [...projectIds].map((projectId) =>
+        autoPinForBoardPrompt({
+          projectId,
+          worktreeId: session?.worktree_id,
+          connectionId: session?.connection_id
+        })
+      )
+    )
+  } catch (err) {
+    console.error('[auto-pin] failed to auto-pin for a follow-up prompt:', err)
+  }
+}
+
+const followupPinsInFlight = new Map<string, Promise<void>>()
+
+/**
+ * Setting-gated auto-pin for a follow-up prompt, known only by its session: the kanban store
+ * calls this when a session that has a ticket is prompted again (the session view's composer,
+ * a prompt typed into a CLI terminal, a plan approved there), which is what returns the ticket
+ * to In progress. It pins what a fresh board prompt for that ticket would have pinned
+ * (`autoPinForBoardPrompt`): the base of the ticket's project, or in 'current-branch' mode
+ * the worktree / connection instance the session runs on.
+ *
+ * A session with no ticket (or only archived ones) pins nothing, as a prompt sent outside the
+ * board never did. Calls for the same session that overlap share one run: a follow-up can
+ * announce itself more than once (a plan approval and the working status it causes).
+ *
+ * Never throws — call fire-and-forget via `void`.
+ */
+export function autoPinForSessionFollowup(sessionId: string): Promise<void> {
+  const running = followupPinsInFlight.get(sessionId)
+  if (running) return running
+  const run = pinForSessionFollowup(sessionId).finally(() => {
+    followupPinsInFlight.delete(sessionId)
+  })
+  followupPinsInFlight.set(sessionId, run)
+  return run
 }
 
 /**
