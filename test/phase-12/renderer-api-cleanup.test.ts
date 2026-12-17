@@ -3585,7 +3585,7 @@ describe('renderer API cleanup', () => {
     expect(source).toContain("import { fileApi } from '@/api/file-api'")
     expect(handlerSource).toContain('const filePath = fileApi.getPathForFile(file)')
     expect(handlerSource).toContain(
-      "newAttachments.push({ type: 'file' as const, url: filePath, label: file.name })"
+      "added.push({ type: 'file', url: filePath, label: file.name })"
     )
     expect(handlerSource).not.toContain('window.fileOps.getPathForFile')
   })

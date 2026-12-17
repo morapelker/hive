@@ -1,23 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
-import {
-  Plus,
-  X,
-  Ticket,
-  Figma,
-  Link as LinkIcon,
-  FileUp,
-  File as FileIcon,
-  ImageIcon
-} from 'lucide-react'
+import { Plus, X, Ticket, Figma, Link as LinkIcon, File as FileIcon, ImageIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { parseAttachmentUrl } from '@/lib/attachment-utils'
 import type { AttachmentInfo } from '@/lib/attachment-utils'
 import { fileApi } from '@/api/file-api'
 import { attachmentApi } from '@/api/attachment-api'
@@ -42,18 +25,7 @@ export function TicketAttachmentEditor({
   onChange,
   testIdPrefix = 'ticket'
 }: TicketAttachmentEditorProps) {
-  const [showAttachInput, setShowAttachInput] = useState(false)
-  const [attachUrl, setAttachUrl] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
-
-  const detectedAttachment = attachUrl.trim() ? parseAttachmentUrl(attachUrl.trim()) : null
-
-  const handleAddAttachment = useCallback(() => {
-    if (!detectedAttachment || !attachUrl.trim()) return
-    onChange([...attachments, { ...detectedAttachment, url: attachUrl.trim() }])
-    setAttachUrl('')
-    setShowAttachInput(false)
-  }, [detectedAttachment, attachUrl, attachments, onChange])
 
   const handleRemoveAttachment = useCallback(
     (index: number) => {
@@ -67,17 +39,23 @@ export function TicketAttachmentEditor({
     [attachments, onChange]
   )
 
+  // The files picked in the system file dialog, attached by where they are on disk. Each stays a
+  // `file` whatever it holds: an `image` is a copy in the attachment store, deleted with its chip.
   const handleFileSelect = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files
-      if (!files) return
-      const newAttachments = [...attachments]
-      for (const file of Array.from(files)) {
+      const picked = Array.from(e.target.files ?? [])
+      // Cleared so picking the same file again still fires a change
+      e.target.value = ''
+      const added: TicketAttachment[] = []
+      for (const file of picked) {
         const filePath = fileApi.getPathForFile(file)
-        newAttachments.push({ type: 'file' as const, url: filePath, label: file.name })
+        if (filePath) added.push({ type: 'file', url: filePath, label: file.name })
       }
-      onChange(newAttachments)
-      if (fileInputRef.current) fileInputRef.current.value = ''
+      if (added.length === 0) return
+      const remaining = Math.max(0, MAX_ATTACHMENTS - attachments.length)
+      if (added.length > remaining) toast.error(`Maximum ${MAX_ATTACHMENTS} attachments allowed`)
+      if (remaining === 0) return
+      onChange([...attachments, ...added.slice(0, remaining)])
     },
     [attachments, onChange]
   )
@@ -99,83 +77,26 @@ export function TicketAttachmentEditor({
         </div>
       )}
 
-      {/* URL input or Add button */}
-      {showAttachInput ? (
-        <div className="flex items-center gap-2">
-          <Input
-            data-testid={`${testIdPrefix}-attachment-url-input`}
-            placeholder="Paste a Jira or Figma URL"
-            value={attachUrl}
-            onChange={(e) => setAttachUrl(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && detectedAttachment) {
-                e.preventDefault()
-                handleAddAttachment()
-              }
-              if (e.key === 'Escape') {
-                setShowAttachInput(false)
-                setAttachUrl('')
-              }
-            }}
-            autoFocus
-            className="flex-1"
-          />
-          <Button
-            type="button"
-            size="sm"
-            data-testid={`${testIdPrefix}-attachment-confirm-btn`}
-            disabled={!detectedAttachment}
-            onClick={handleAddAttachment}
-          >
-            Add
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setShowAttachInput(false)
-              setAttachUrl('')
-            }}
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-      ) : (
-        <>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={handleFileSelect}
-          />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-testid={`${testIdPrefix}-add-attachment-btn`}
-                className="gap-1 text-xs"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add attachment
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => setShowAttachInput(true)}>
-                <LinkIcon className="h-4 w-4 mr-2" />
-                URL
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
-                <FileUp className="h-4 w-4 mr-2" />
-                File / Image
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </>
-      )}
+      {/* Add button: straight to the system file dialog, one file or several */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        data-testid={`${testIdPrefix}-attachment-file-input`}
+        onChange={handleFileSelect}
+      />
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-testid={`${testIdPrefix}-add-attachment-btn`}
+        className="gap-1 text-xs"
+        onClick={() => fileInputRef.current?.click()}
+      >
+        <Plus className="h-3.5 w-3.5" />
+        Add attachment
+      </Button>
     </div>
   )
 }
