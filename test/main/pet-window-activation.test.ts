@@ -124,6 +124,18 @@ describe('pet window activation suppression', () => {
     expect(shouldSuppressMainWindowActivationFromPet()).toBe(false)
   })
 
+  it('ends the suppression with the pet window, whose page can no longer report the pointer up', () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    createPetWindow()
+    beginPetPointerInteraction()
+    expect(shouldSuppressMainWindowActivationFromPet()).toBe(true)
+
+    // A ctrl-click on the pet: pointerdown, then the context menu hides it before the pointer up.
+    destroyPetWindow()
+
+    expect(shouldSuppressMainWindowActivationFromPet()).toBe(false)
+  })
+
   it('clears suppression when an explicit pet click focuses the main window', () => {
     const mainWindow = {
       isDestroyed: vi.fn(() => false),

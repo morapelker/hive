@@ -324,6 +324,14 @@ export function endPetPointerInteraction(): void {
   }, PET_POINTER_INTERACTION_SUPPRESSION_MS)
 }
 
+// A press ends with the window it began on: the page that would have reported the pointer up
+// is gone (a ctrl-click hides the pet while the button is down). Left on, every later click
+// on the Dock icon would be taken for the pet's and not bring back a minimized window.
+function forgetPetPointerInteraction(): void {
+  clearPetPointerInteractionTimer()
+  petPointerInteractionActive = false
+}
+
 export function shouldSuppressMainWindowActivationFromPet(): boolean {
   return petPointerInteractionActive
 }
@@ -395,6 +403,7 @@ export function createPetWindow(
 
   petWindow.on('closed', () => {
     petWindow = null
+    forgetPetPointerInteraction()
   })
 
   petWindow.on('ready-to-show', () => {
@@ -417,6 +426,7 @@ export function destroyPetWindow(): void {
     petWindow.destroy()
   }
   petWindow = null
+  forgetPetPointerInteraction()
   ensureRegularMacAppActivation()
 }
 
@@ -475,8 +485,7 @@ export function persistPetSettings(partial: Partial<PetSettings>): void {
 }
 
 export function focusMainWindowFromPet(worktreeId: string | null): void {
-  clearPetPointerInteractionTimer()
-  petPointerInteractionActive = false
+  forgetPetPointerInteraction()
   ensureRegularMacAppActivation()
   const mainWindow = getMainWindow?.() ?? null
   if (!mainWindow || mainWindow.isDestroyed()) return
