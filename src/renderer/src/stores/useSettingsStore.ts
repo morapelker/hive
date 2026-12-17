@@ -33,6 +33,7 @@ import { petApi } from '@/api/pet-api'
 import { telegramApi } from '@/api/telegram-api'
 import { settingsApi } from '@/api/settings-api'
 import type { CustomProjectCommand } from '@/lib/custom-commands'
+import type { FollowupShortcut } from '@/lib/followup-shortcuts'
 import { validateCustomCommand } from '@/lib/custom-commands'
 import { toast } from '@/lib/toast'
 import type { NotificationSoundChoice } from '@/lib/notification-sounds'
@@ -388,6 +389,13 @@ export interface AppSettings {
    */
   manualStepsPromptTemplate: string | null
 
+  /**
+   * Follow-up shortcuts: the saved prompts a ticket's review dialog offers as one-click buttons
+   * (lib/followup-shortcuts.ts). The same list in every project. Read it through
+   * `sanitizeFollowupShortcuts`: the blob may come from another build.
+   */
+  followupShortcuts: FollowupShortcut[]
+
   // Migration flags
   _boardModeMigratedToStickyTab?: boolean
 }
@@ -511,6 +519,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   sessionProfilerEnabled: false,
   reviewPromptType: 'standard',
   manualStepsPromptTemplate: null,
+  followupShortcuts: [],
   _boardModeMigratedToStickyTab: false
 }
 
@@ -749,6 +758,7 @@ function extractSettings(state: SettingsState): AppSettings {
     sessionProfilerEnabled: state.sessionProfilerEnabled,
     reviewPromptType: state.reviewPromptType,
     manualStepsPromptTemplate: state.manualStepsPromptTemplate,
+    followupShortcuts: state.followupShortcuts,
     _boardModeMigratedToStickyTab: state._boardModeMigratedToStickyTab
   }
 }
@@ -1189,6 +1199,7 @@ export const useSettingsStore = create<SettingsState>()(
         sessionProfilerEnabled: state.sessionProfilerEnabled,
         reviewPromptType: state.reviewPromptType,
         manualStepsPromptTemplate: state.manualStepsPromptTemplate,
+        followupShortcuts: state.followupShortcuts,
         _boardModeMigratedToStickyTab: state._boardModeMigratedToStickyTab
       })
     }

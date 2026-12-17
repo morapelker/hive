@@ -105,6 +105,8 @@ import { useQuestionStore, type QuestionRequest } from '@/stores/useQuestionStor
 import { QuestionPrompt } from '@/components/sessions/QuestionPrompt'
 import { isCliQuestionResolutionEntry } from '@/lib/session-status-guards'
 import { FollowupInput } from './FollowupInput'
+import { FollowupShortcutsBar } from './FollowupShortcutsBar'
+import type { FollowupShortcut } from '@/lib/followup-shortcuts'
 import type { Attachment, AttachmentInput } from '@/components/sessions/AttachmentPreview'
 import { isImageMime, MAX_ATTACHMENTS } from '@/lib/file-attachment-utils'
 import { useDropZone } from '@/hooks/useDropZone'
@@ -326,6 +328,78 @@ function resolveModalMode(ticket: KanbanTicket, sessionStatus: string | null): M
   }
   // Default: edit mode (todo, done, or simple in_progress tickets)
   return 'edit'
+}
+
+type MoveTicketFn = (
+  ticketId: string,
+  projectId: string,
+  column: 'todo' | 'in_progress' | 'review' | 'merged' | 'done',
+  sortOrder: number,
+  opts?: { interactive?: boolean }
+) => Promise<void>
+
+/**
+ * Sends a follow-up to the session of a ticket that rests in Review or Merged, the way the
+ * review dialog does: the ticket goes back to In Progress and the dialog closes at once, and
+ * the prompt is delivered behind them. Used by the follow-up box and the follow-up shortcuts.
+ * Throws when the ticket cannot be moved; a failed delivery is reported by a toast.
+ */
+async function sendTicketFollowupAndClose(opts: {
+  ticket: KanbanTicket
+  prompt: string
+  mode: FollowUpMode
+  attachments: Attachment[]
+  moveTicket: MoveTicketFn
+  updateTicket: (ticketId: string, projectId: string, data: KanbanTicketUpdate) => Promise<void>
+  onClose: () => void
+  /** The toast shown once the ticket is on its way. */
+  sentMessage?: string
+}): Promise<void> {
+  const { ticket, prompt, mode, moveTicket, updateTicket, onClose } = opts
+  const sessionId = ticket.current_session_id
+  if (!sessionId) return
+
+  // Move ticket back to in_progress FIRST for immediate UI feedback.
+  const kanbanStore = useKanbanStore.getState()
+  const inProgressTickets = kanbanStore.getTicketsByColumn(ticket.project_id, 'in_progress')
+  const sortOrder = kanbanStore.computeSortOrder(inProgressTickets, 0)
+  await moveTicket(ticket.id, ticket.project_id, 'in_progress', sortOrder)
+
+  // Capture values before closing modal
+  const ticketId = ticket.id
+  const projectId = ticket.project_id
+  const currentAttachments = [...opts.attachments]
+
+  // Mark the session as busy NOW so the kanban card shows the progress bar
+  // the moment the modal closes (sendFollowupToSession would set this too,
+  // but only after async DB calls — the card would look idle in between).
+  messageSendTimes.set(sessionId, Date.now())
+  userExplicitSendTimes.set(sessionId, Date.now())
+  snapshotTokenBaseline(sessionId)
+  lastSendMode.set(sessionId, completionSendMode(mode))
+  useWorktreeStatusStore
+    .getState()
+    .setSessionStatus(sessionId, isPlanLike(mode) ? 'planning' : 'working')
+
+  await updateTicket(ticketId, projectId, { mode, plan_ready: false })
+  toast.success(opts.sentMessage ?? 'Followup sent')
+  onClose()
+
+  // Send followup in background. sendFollowupToSession awaits the full
+  // Claude session, but the UI is already updated (ticket moved, modal
+  // closed). Errors surface via the session error pipeline.
+  sendFollowupToSession({
+    sessionId,
+    prompt,
+    followUpMode: mode,
+    ticketId,
+    attachments: currentAttachments
+  }).catch((err) => {
+    console.error('[KanbanTicketModal] sendFollowupToSession failed:', err)
+    const reason = err instanceof Error ? err.message : String(err)
+    toast.error(`Failed to send followup: ${reason}`)
+    useWorktreeStatusStore.getState().clearSessionStatus(sessionId)
+  })
 }
 
 function TicketGoalSection({
@@ -977,6 +1051,55 @@ function KanbanTicketModalContent({
     }
   }, [isClaudeCli, worktreePath, opcSessionId, ticket.current_session_id])
 
+  // ── Follow-up shortcuts ──────────────────────────────────────────
+  // Saved prompts as one-click buttons, pinned under the left pane for a ticket whose agent
+  // has stopped and waits there: Review (the follow-up pane) and Merged (the edit pane). A
+  // pending plan, a question and an error each have their own answer to give first.
+  const showFollowupShortcuts =
+    wantsDualPane &&
+    !isShellCommandTicket &&
+    (ticket.column === 'review' || ticket.column === 'merged') &&
+    (modalMode === 'review' || modalMode === 'edit')
+  const [isSendingShortcut, setIsSendingShortcut] = useState(false)
+  const handleSendShortcut = useCallback(
+    async (shortcut: FollowupShortcut) => {
+      if (!ticket.current_session_id || isSendingShortcut) return
+      // The send closes the dialog: an unsaved edit of the ticket would go with it
+      if (modalMode === 'edit' && editDraftDirty) {
+        toast.warning('Save or discard your changes to the ticket first')
+        return
+      }
+      setIsSendingShortcut(true)
+      try {
+        await sendTicketFollowupAndClose({
+          ticket,
+          prompt: shortcut.prompt,
+          mode: 'build',
+          attachments: [],
+          moveTicket,
+          updateTicket,
+          onClose: forceClose,
+          sentMessage: `Sent “${shortcut.title}”`
+        })
+      } catch (err) {
+        console.error('[KanbanTicketModal] handleSendShortcut failed:', err)
+        const reason = err instanceof Error ? err.message : String(err)
+        toast.error(`Failed to move ticket: ${reason}`)
+      } finally {
+        setIsSendingShortcut(false)
+      }
+    },
+    [
+      ticket,
+      isSendingShortcut,
+      modalMode,
+      editDraftDirty,
+      moveTicket,
+      updateTicket,
+      forceClose
+    ]
+  )
+
   // Render the mode-specific inner content (without DialogContent wrapper)
   let modeContent: React.ReactNode
   switch (modalMode) {
@@ -1158,28 +1281,37 @@ function KanbanTicketModalContent({
       <DialogContent data-testid="kanban-ticket-modal" className={TICKET_SESSION_DIALOG_CLASS}>
         {conflictBanner}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Left: ticket content */}
-          <div className="w-[480px] shrink-0 h-full flex flex-col overflow-y-auto p-6 gap-4">
-            {/* Shared ticket context header for non-edit modes */}
-            {modalMode !== 'edit' && (
-              <div className="space-y-2 pb-3 border-b border-border/40">
-                <div className="flex items-start gap-2">
-                  {/* Aligned with the title's first line, which may wrap */}
-                  <TicketKeyBadge ticket={ticket} variant="modal" className="mt-[2px]" />
-                  <h2 className="text-base font-semibold text-foreground leading-tight min-w-0 flex-1">
-                    {ticket.title}
-                  </h2>
-                  <TicketModelBadge ticket={ticket} className="shrink-0" />
-                </div>
-                {ticket.description && (
-                  <div className="prose prose-sm dark:prose-invert max-w-none text-sm text-muted-foreground max-h-[120px] overflow-y-auto">
-                    <MarkdownRenderer content={ticket.description} />
+          {/* Left: ticket content, scrolling on its own above the pinned shortcuts bar */}
+          <div className="w-[480px] shrink-0 h-full min-h-0 flex flex-col">
+            <div
+              data-testid="ticket-modal-left-scroll"
+              className="flex-1 min-h-0 flex flex-col overflow-y-auto p-6 gap-4"
+            >
+              {/* Shared ticket context header for non-edit modes */}
+              {modalMode !== 'edit' && (
+                <div className="space-y-2 pb-3 border-b border-border/40">
+                  <div className="flex items-start gap-2">
+                    {/* Aligned with the title's first line, which may wrap */}
+                    <TicketKeyBadge ticket={ticket} variant="modal" className="mt-[2px]" />
+                    <h2 className="text-base font-semibold text-foreground leading-tight min-w-0 flex-1">
+                      {ticket.title}
+                    </h2>
+                    <TicketModelBadge ticket={ticket} className="shrink-0" />
                   </div>
-                )}
-                <TicketGoalSection ticket={ticket} />
-              </div>
+                  {ticket.description && (
+                    <div className="prose prose-sm dark:prose-invert max-w-none text-sm text-muted-foreground max-h-[120px] overflow-y-auto">
+                      <MarkdownRenderer content={ticket.description} />
+                    </div>
+                  )}
+                  <TicketGoalSection ticket={ticket} />
+                </div>
+              )}
+              {modeContent}
+            </div>
+            {/* Outside the scrolling content, so it shows whatever height that has */}
+            {showFollowupShortcuts && (
+              <FollowupShortcutsBar onSend={handleSendShortcut} sending={isSendingShortcut} />
             )}
-            {modeContent}
           </div>
           {/* Right: session stream (or loading spinner while DB lookup resolves) */}
           {usesTerminalPane && ticket.current_session_id ? (
@@ -2992,13 +3124,7 @@ function ReviewModeContent({
 }: {
   ticket: KanbanTicket
   onClose: () => void
-  moveTicket: (
-    ticketId: string,
-    projectId: string,
-    column: 'todo' | 'in_progress' | 'review' | 'merged' | 'done',
-    sortOrder: number,
-    opts?: { interactive?: boolean }
-  ) => Promise<void>
+  moveTicket: MoveTicketFn
   updateTicket: (ticketId: string, projectId: string, data: KanbanTicketUpdate) => Promise<void>
   dualPane?: boolean
   sessionRecord?: { agent_sdk: string } | null
@@ -3242,49 +3368,14 @@ function ReviewModeContent({
     setIsSending(true)
 
     try {
-      // Move ticket back to in_progress FIRST for immediate UI feedback.
-      const kanbanStore = useKanbanStore.getState()
-      const inProgressTickets = kanbanStore.getTicketsByColumn(ticket.project_id, 'in_progress')
-      const sortOrder = kanbanStore.computeSortOrder(inProgressTickets, 0)
-      await moveTicket(ticket.id, ticket.project_id, 'in_progress', sortOrder)
-
-      // Capture values before closing modal
-      const sessionId = ticket.current_session_id
-      const prompt = followUpText.trim()
-      const mode = followUpMode
-      const ticketId = ticket.id
-      const projectId = ticket.project_id
-      const currentAttachments = [...attachments]
-
-      // Mark the session as busy NOW so the kanban card shows the progress bar
-      // the moment the modal closes (sendFollowupToSession would set this too,
-      // but only after async DB calls — the card would look idle in between).
-      messageSendTimes.set(sessionId, Date.now())
-      userExplicitSendTimes.set(sessionId, Date.now())
-      snapshotTokenBaseline(sessionId)
-      lastSendMode.set(sessionId, completionSendMode(mode))
-      useWorktreeStatusStore
-        .getState()
-        .setSessionStatus(sessionId, isPlanLike(mode) ? 'planning' : 'working')
-
-      await updateTicket(ticketId, projectId, { mode, plan_ready: false })
-      toast.success('Followup sent')
-      onClose()
-
-      // Send followup in background. sendFollowupToSession awaits the full
-      // Claude session, but the UI is already updated (ticket moved, modal
-      // closed). Errors surface via the session error pipeline.
-      sendFollowupToSession({
-        sessionId,
-        prompt,
-        followUpMode: mode,
-        ticketId,
-        attachments: currentAttachments
-      }).catch((err) => {
-        console.error('[KanbanTicketModal] sendFollowupToSession failed:', err)
-        const reason = err instanceof Error ? err.message : String(err)
-        toast.error(`Failed to send followup: ${reason}`)
-        useWorktreeStatusStore.getState().clearSessionStatus(sessionId)
+      await sendTicketFollowupAndClose({
+        ticket,
+        prompt: followUpText.trim(),
+        mode: followUpMode,
+        attachments,
+        moveTicket,
+        updateTicket,
+        onClose
       })
     } catch (err) {
       console.error('[KanbanTicketModal] handleSendFollowup failed:', err)
