@@ -2,7 +2,8 @@
  * ⌘ + middle-click on a ticket (Ctrl elsewhere) pulls the base branch of the ticket's project
  * and shows how it goes in the band at the card's foot. Middle-click alone keeps selecting the
  * ticket's worktree. ⌥ + right-click is the same pull, for a mouse with no middle button; a
- * right-click alone keeps opening the card's menu.
+ * right-click alone keeps opening the card's menu. ⌘ + right-click and Ctrl + right-click are
+ * the same pull again, unless the press becomes the ⌘ + right-drag that launches the ticket.
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -272,6 +273,116 @@ describe('KanbanTicketCard: ⌥ + right-click pulls the base branch', () => {
 
     fireEvent.mouseDown(card(), { button: 2, altKey: true })
     fireEvent.contextMenu(card(), { button: 2, altKey: true })
+
+    expect(menu()).not.toBeNull()
+    expect(pullTicketBase).not.toHaveBeenCalled()
+  })
+
+  describe.each([
+    ['⌘', { metaKey: true }],
+    ['Ctrl', { ctrlKey: true }]
+  ])('%s + right-click', (_name, modifier) => {
+    const press = { button: 2, ...modifier }
+    const stubElementFromPoint = (): void => {
+      // jsdom has no elementFromPoint, which the right-drag asks for the column under the pointer
+      const hadElementFromPoint = 'elementFromPoint' in document
+      const elementFromPoint = document.elementFromPoint
+      document.elementFromPoint = () => null
+      onTestFinished(() => {
+        if (hadElementFromPoint) document.elementFromPoint = elementFromPoint
+        else delete (document as Partial<Document>).elementFromPoint
+      })
+    }
+
+    it('pulls on the release, in place of the menu (macOS: contextmenu comes with the press)', () => {
+      render(<KanbanTicketCard ticket={makeTicket({ worktree_id: 'wt-1' })} connectionId="conn-1" />)
+
+      fireEvent.mouseDown(card(), press)
+      // Held back while the press may still become a drag
+      expect(fireEvent.contextMenu(card(), press)).toBe(false)
+      expect(pullTicketBase).not.toHaveBeenCalled()
+      fireEvent.mouseUp(window, press)
+
+      expect(menu()).toBeNull()
+      expect(pullTicketBase).toHaveBeenCalledExactlyOnceWith({
+        ticketKey: 'project-1:ticket-1',
+        projectId: 'project-1',
+        connectionId: 'conn-1',
+        onWorktree: true,
+        held: true
+      })
+    })
+
+    it('pulls in place of the menu where contextmenu comes after the release', () => {
+      render(<KanbanTicketCard ticket={makeTicket()} />)
+
+      fireEvent.mouseDown(card(), press)
+      fireEvent.mouseUp(window, { button: 2 })
+      // By now the modifier may be up again
+      expect(fireEvent.contextMenu(card(), { button: 2 })).toBe(false)
+
+      expect(menu()).toBeNull()
+      expect(pullTicketBase).toHaveBeenCalledTimes(1)
+    })
+
+    it('pulls nothing once the press became a right-drag', () => {
+      stubElementFromPoint()
+      render(<KanbanTicketCard ticket={makeTicket()} />)
+
+      fireEvent.mouseDown(card(), { ...press, clientX: 10, clientY: 10 })
+      fireEvent.contextMenu(card(), press)
+      fireEvent.mouseMove(window, { ...modifier, clientX: 120, clientY: 90 })
+      expect(document.body.style.cursor).toBe('grabbing')
+      fireEvent.mouseUp(window, { ...press, clientX: 120, clientY: 90 })
+      // Elsewhere a contextmenu follows the release of a drag
+      fireEvent.contextMenu(card(), press)
+
+      expect(menu()).toBeNull()
+      expect(pullTicketBase).not.toHaveBeenCalled()
+    })
+
+    it('leaves the right-click that follows to the menu', () => {
+      render(<KanbanTicketCard ticket={makeTicket()} />)
+
+      fireEvent.mouseDown(card(), press)
+      fireEvent.contextMenu(card(), press)
+      fireEvent.mouseUp(window, press)
+
+      fireEvent.mouseDown(card(), { button: 2 })
+      fireEvent.contextMenu(card(), { button: 2 })
+      fireEvent.mouseUp(window, { button: 2 })
+
+      expect(menu()).not.toBeNull()
+      expect(pullTicketBase).toHaveBeenCalledTimes(1)
+    })
+
+    it('pulls nothing on a click with it', () => {
+      render(<KanbanTicketCard ticket={makeTicket()} />)
+
+      fireEvent.mouseDown(card(), { button: 0, ...modifier })
+      fireEvent.mouseUp(card(), { button: 0, ...modifier })
+      fireEvent.click(card(), { button: 0, ...modifier })
+
+      expect(pullTicketBase).not.toHaveBeenCalled()
+    })
+
+    it('pulls nothing for an archived ticket, whose menu still opens', () => {
+      render(<KanbanTicketCard ticket={makeTicket()} isArchived />)
+
+      fireEvent.mouseDown(card(), press)
+      fireEvent.contextMenu(card(), press)
+      fireEvent.mouseUp(window, press)
+
+      expect(menu()).not.toBeNull()
+      expect(pullTicketBase).not.toHaveBeenCalled()
+    })
+  })
+
+  it('Ctrl + click (the menu on macOS: a contextmenu with no right button) still opens the menu', () => {
+    render(<KanbanTicketCard ticket={makeTicket()} />)
+
+    fireEvent.mouseDown(card(), { button: 0, ctrlKey: true })
+    fireEvent.contextMenu(card(), { button: 0, ctrlKey: true })
 
     expect(menu()).not.toBeNull()
     expect(pullTicketBase).not.toHaveBeenCalled()

@@ -642,7 +642,7 @@
   filter: hue-rotate(85deg) saturate(1.1) brightness(0.98) drop-shadow(0 1px 1px #0009);
 }
 
-/* ⌘ + middle-click (or ⌥ + right-click) on a ticket pulls the base branch of its project
+/* ⌘ + middle-click (or ⌥ / ⌘ / Ctrl + right-click) on a ticket pulls the base branch of its project
    (TicketBasePullLedger): the
    band at the card's foot opens with the pull and closes after its result was shown, taking
    the card's height with it. `--ticket-pull-bleed` is the card's bottom padding, which the

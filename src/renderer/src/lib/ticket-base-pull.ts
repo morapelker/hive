@@ -1,5 +1,5 @@
-// ⌘ + middle-click on a ticket card (Ctrl elsewhere), or ⌥ + right-click for a mouse or
-// trackpad with no middle button: pull the base branch of the ticket's
+// ⌘ + middle-click on a ticket card (Ctrl elsewhere), or a right-click with ⌥, ⌘ or Ctrl for a
+// mouse or trackpad with no middle button: pull the base branch of the ticket's
 // project, and say how it goes on the card itself, in the band at its foot
 // (TicketBasePullLedger): one row per repository, each spinning until its repository has
 // answered, then what it got, for a few seconds.

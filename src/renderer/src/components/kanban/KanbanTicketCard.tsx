@@ -315,8 +315,8 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
   // The ticket of a document run: a ticket like any other on the board (drag, merge on Done),
   // but it shows the run and opens the run dashboard; it has no session to launch or continue.
   const documentRunId = documentRunIdOf(ticket)
-  // The pull of the project's base branch this card shows (⌘ + middle-click, or ⌥ +
-  // right-click), if any
+  // The pull of the project's base branch this card shows (⌘ + middle-click, or a right-click
+  // with ⌥, ⌘ or Ctrl), if any
   const basePullKey = ticketBasePullKey(ticket)
   const isDocumentRunTicket = documentRunId !== null
   // The ticket's PRD flow: this app keeps it on this Mac, by the ticket's id.
@@ -1439,35 +1439,19 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
     },
     [isShellCommandTicket]
   )
-  const { onMouseDown: rightDragMouseDown, onContextMenuCapture: rightDragContextMenuCapture } =
-    useRightButtonDrag({
-      enabled: !isArchived && !blockingDiagnostic && !isDocumentRunTicket && !launchPhase,
-      onDrop: handleRightDrop,
-      // Show the default model + effort the drop will launch with, riding
-      // along under the ghost so it's clear before release
-      decorateGhost: decorateGhostForProject
-    })
+  // What the right button now down has to do with the pull of the base branch, for the
+  // contextmenu of that press (handleContextMenuCapture). 'pulled': it went down with ⌥ held
+  // and pulled at once, so its contextmenu opens no menu. 'on-menu': it went down with ⌘ or
+  // Ctrl held, and may still become the right-drag that launches the ticket
+  // (handleRightDrop); if it does not, its contextmenu pulls in place of the menu.
+  const basePullPressRef = useRef<'pulled' | 'on-menu' | null>(null)
+  const forgetBasePullPress = useCallback(() => {
+    basePullPressRef.current = null
+  }, [])
 
-  // The right button went down with ⌥ held: that press pulled the base branch
-  const basePullPressRef = useRef(false)
-  const handleContextMenuCapture = useCallback(
-    (e: React.MouseEvent) => {
-      // The right-click that came with ⌥ pulled the base branch (handleMouseDown): it opens
-      // no menu. Its contextmenu comes on the press on macOS and after the release elsewhere.
-      if (basePullPressRef.current) {
-        basePullPressRef.current = false
-        e.preventDefault()
-        e.stopPropagation()
-        return
-      }
-      rightDragContextMenuCapture(e)
-    },
-    [rightDragContextMenuCapture]
-  )
-
-  // ⌘ + middle-click and ⌥ + right-click: pull the base branch of the ticket's project (on a
-  // connection, of every member project), and say how it goes in the band at the card's foot
-  // (TicketBasePullLedger). The pointer is on the card, so the result waits for it to leave.
+  // ⌘ + middle-click, and a right-click with ⌥, ⌘ or Ctrl: pull the base branch of the ticket's
+  // project (on a connection, of every member project), and say how it goes in the band at the
+  // card's foot (TicketBasePullLedger). The pointer is on the card, so the result waits for it to leave.
   const pullBaseFromPointer = useCallback(() => {
     void pullTicketBase({
       ticketKey: basePullKey,
@@ -1478,20 +1462,65 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
     })
   }, [basePullKey, ticket.project_id, ticket.worktree_id, connectionId, ticketConnectionId])
 
+  const { onMouseDown: rightDragMouseDown, onContextMenuCapture: rightDragContextMenuCapture } =
+    useRightButtonDrag({
+      enabled: !isArchived && !blockingDiagnostic && !isDocumentRunTicket && !launchPhase,
+      onDrop: handleRightDrop,
+      // Show the default model + effort the drop will launch with, riding
+      // along under the ghost so it's clear before release
+      decorateGhost: decorateGhostForProject,
+      // The press became a drag: it is no right-click, and pulls nothing
+      onDragStart: forgetBasePullPress
+    })
+
+  const handleContextMenuCapture = useCallback(
+    (e: React.MouseEvent) => {
+      // The right-click that came with ⌥ pulled the base branch (handleMouseDown): it opens
+      // no menu. Its contextmenu comes on the press on macOS and after the release elsewhere.
+      const basePullPress = basePullPressRef.current
+      if (basePullPress === 'pulled') {
+        basePullPressRef.current = null
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+      // The right-click that came with ⌘ or Ctrl pulls here, once it is known to be no drag.
+      // While the button is down the right-drag holds the contextmenu back (macOS, where it
+      // comes with the press) and replays it on a release with no drag: the replay, or
+      // elsewhere the contextmenu after the release, is the one that pulls.
+      if (basePullPress === 'on-menu') {
+        rightDragContextMenuCapture(e)
+        if (e.isDefaultPrevented()) return
+        basePullPressRef.current = null
+        e.preventDefault()
+        e.stopPropagation()
+        pullBaseFromPointer()
+        return
+      }
+      rightDragContextMenuCapture(e)
+    },
+    [rightDragContextMenuCapture, pullBaseFromPointer]
+  )
+
   // ── Middle-click — select attached worktree (same as sidebar); with ⌘ (Ctrl
-  // elsewhere), or a right-click with ⌥ (for a mouse or trackpad with no middle button) —
-  // pull the base branch of the ticket's project ─
+  // elsewhere), or a right-click with ⌥, ⌘ or Ctrl (for a mouse or trackpad with no middle
+  // button) — pull the base branch of the ticket's project ─
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       // ⌥ + right-click is ⌘ + middle-click: the press is neither the start of a right-drag
       // nor a request for the menu (handleContextMenuCapture swallows the contextmenu of this
       // press). Any press sets the note afresh, so one whose contextmenu never came cannot
       // swallow a later right-click's. An archived ticket has no such gesture: its menu opens.
-      basePullPressRef.current = e.button === 2 && e.altKey && !isArchived
-      if (basePullPressRef.current) {
+      if (e.button === 2 && e.altKey && !isArchived) {
+        basePullPressRef.current = 'pulled'
         pullBaseFromPointer()
         return
       }
+      // ⌘ / Ctrl + right-click is the same pull, but the press may still become a
+      // right-drag: the pull waits for the contextmenu of a press that did not
+      // (handleContextMenuCapture). Not for an archived ticket either.
+      basePullPressRef.current =
+        e.button === 2 && (e.metaKey || e.ctrlKey) && !isArchived ? 'on-menu' : null
       rightDragMouseDown(e)
       archiveDragMouseDown(e)
       if (e.button !== 1) return            // only middle-click
@@ -2936,7 +2965,7 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                 {ticketLaunchLabel(launchPhase)}
               </div>
             )}
-            {/* ⌘ + middle-click (or ⌥ + right-click) pulled the base branch of the ticket's
+            {/* ⌘ + middle-click (or ⌥ / ⌘ / Ctrl + right-click) pulled the base branch of the ticket's
                 project: the band at the card's foot, one row per repository, until its result
                 has been read. */}
             <TicketBasePullLedger

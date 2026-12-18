@@ -16,6 +16,8 @@ interface RightButtonDragOptions {
    * "launches with" chip) to it here.
    */
   decorateGhost?: (ghost: HTMLElement) => void
+  /** Called once when a press becomes a drag: from here on it is no right-click. */
+  onDragStart?: () => void
 }
 
 interface RightButtonDragHandlers {
@@ -33,10 +35,13 @@ interface RightButtonDragHandlers {
 export function useRightButtonDrag({
   enabled,
   onDrop,
-  decorateGhost
+  decorateGhost,
+  onDragStart
 }: RightButtonDragOptions): RightButtonDragHandlers {
   const onDropRef = useRef(onDrop)
   onDropRef.current = onDrop
+  const onDragStartRef = useRef(onDragStart)
+  onDragStartRef.current = onDragStart
   const decorateGhostRef = useRef(decorateGhost)
   decorateGhostRef.current = decorateGhost
 
@@ -87,6 +92,7 @@ export function useRightButtonDrag({
         if (!draggingRef.current) {
           if (Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < DRAG_THRESHOLD_PX) return
           draggingRef.current = true
+          onDragStartRef.current?.()
           const ghost = press.el.cloneNode(true) as HTMLElement
           ghost.style.width = `${press.el.offsetWidth}px`
           ghost.style.position = 'fixed'

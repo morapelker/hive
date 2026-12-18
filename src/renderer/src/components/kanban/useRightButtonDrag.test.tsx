@@ -92,6 +92,27 @@ describe('useRightButtonDrag', () => {
     expect(document.querySelector('[data-testid="chip"]')).toBeNull() // ghost removed on release
   })
 
+  it('says once when a press becomes a drag, and not for a plain right click', () => {
+    const onDragStart = vi.fn()
+    function DragCard(): React.JSX.Element {
+      const drag = useRightButtonDrag({ enabled: true, onDrop: vi.fn(), onDragStart })
+      return <div data-testid="card" onMouseDown={drag.onMouseDown} />
+    }
+    const { getByTestId } = render(<DragCard />)
+    const card = getByTestId('card')
+    document.elementFromPoint = () => null
+
+    fireEvent.mouseDown(card, { button: 2, clientX: 10, clientY: 10 })
+    fireEvent.mouseUp(window, { button: 2, clientX: 10, clientY: 10 })
+    expect(onDragStart).not.toHaveBeenCalled()
+
+    fireEvent.mouseDown(card, { button: 2, clientX: 10, clientY: 10 })
+    fireEvent.mouseMove(window, { clientX: 80, clientY: 60 })
+    fireEvent.mouseMove(window, { clientX: 90, clientY: 70 })
+    expect(onDragStart).toHaveBeenCalledTimes(1)
+    fireEvent.mouseUp(window, { button: 2, clientX: 90, clientY: 70 })
+  })
+
   it('leaves left-button presses alone', () => {
     const onDrop = vi.fn()
     const { getByTestId } = render(<Card onDrop={onDrop} />)

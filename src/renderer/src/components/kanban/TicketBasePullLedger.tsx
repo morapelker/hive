@@ -110,7 +110,7 @@ function RepoStatus({
 }
 
 /**
- * ⌘ + middle-click (or ⌥ + right-click) on a ticket pulled the base branch of its project
+ * ⌘ + middle-click (or ⌥ / ⌘ / Ctrl + right-click) on a ticket pulled the base branch of its project
  * (lib/ticket-base-pull.ts):
  * the band across the foot of the card, with one row per repository. A ticket of a project has
  * one row, named by the branch; a ticket of a connection has a row per member project, each
