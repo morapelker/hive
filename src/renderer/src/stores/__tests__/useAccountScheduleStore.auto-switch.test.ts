@@ -11,6 +11,12 @@ import { useSettingsStore } from '../useSettingsStore'
 import { toast } from '@/lib/toast'
 import type { RefreshAllResultItem, SavedAccountDTO, UsageData } from '@shared/types/usage'
 
+const fetchHiveAccountMembers = vi.hoisted(() => vi.fn())
+vi.mock('@/api/hive-enterprise/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/hive-enterprise/client')>()),
+  fetchHiveAccountMembers
+}))
+
 vi.mock('@/lib/toast', () => ({
   toast: {
     error: vi.fn(),
@@ -110,7 +116,7 @@ describe('useAccountScheduleStore auto-switch', () => {
 
   afterEach(() => {
     resetRendererRpcClientForTests()
-    useSettingsStore.setState({ ignoreFableForAutoSwitch: false })
+    useSettingsStore.setState({ ignoreFableForAutoSwitch: false, hiveAuthToken: null, hiveOrganizationId: null, hiveLoggedInEmail: null })
     vi.useRealTimers()
   })
 
@@ -381,6 +387,89 @@ describe('useAccountScheduleStore auto-switch', () => {
 
     expect(switchCalls()).toHaveLength(1)
     expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+  })
+
+  describe('with other people of the organisation on the accounts', () => {
+    const DAY = 86_400_000
+    const withSevenDayReset = (usage: UsageData, inMs: number): UsageData => ({
+      ...usage,
+      seven_day: {
+        utilization: usage.seven_day?.utilization ?? 0,
+        resets_at: new Date(Date.now() + inMs).toISOString()
+      }
+    })
+    const member = (id: string, accountEmail: string): unknown => ({
+      provider: 'anthropic',
+      accountEmail,
+      lastSeenAt: new Date().toISOString(),
+      member: { id, email: `${id}@company.com`, name: id, picture: null }
+    })
+
+    beforeEach(() => {
+      fetchHiveAccountMembers.mockReset()
+      useSettingsStore.setState({
+        hiveAuthToken: 'token',
+        hiveOrganizationId: 'org-1',
+        hiveLoggedInEmail: 'self@company.com'
+      })
+      // acc-3's weekly window resets first; acc-2's 12 hours later.
+      refreshedAccounts[1] = makeAccount(
+        'acc-2',
+        'best@x.com',
+        withSevenDayReset(makeUsage(10, 20), 2 * DAY + DAY / 2)
+      )
+      refreshedAccounts[2] = makeAccount(
+        'acc-3',
+        'meh@x.com',
+        withSevenDayReset(makeUsage(60, 50), 2 * DAY)
+      )
+      useUsageStore.setState({ savedAccounts: { anthropic: refreshedAccounts, openai: [] } })
+      useAccountScheduleStore.getState().setAutoSwitch('anthropic', 90)
+    })
+
+    it('picks the soonest reset while nobody else is on it', async () => {
+      fetchHiveAccountMembers.mockResolvedValue([])
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+    })
+
+    it('prefers the free account resetting within a day after the one a colleague is on', async () => {
+      fetchHiveAccountMembers.mockResolvedValue([member('ann', 'Meh@x.com')])
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(1)
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-2' })
+    })
+
+    it('does not count the caller as someone on the account', async () => {
+      fetchHiveAccountMembers.mockResolvedValue([member('self', 'meh@x.com')])
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+    })
+
+    it('picks by the reset order alone when the member list cannot be read', async () => {
+      fetchHiveAccountMembers.mockResolvedValue(null)
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+    })
+
+    it('switches without the member list once it has not answered for a few seconds', async () => {
+      fetchHiveAccountMembers.mockReturnValue(new Promise(() => {}))
+
+      const check = useAccountScheduleStore.getState().checkSchedules()
+      await vi.advanceTimersByTimeAsync(5_000)
+      await check
+
+      expect(switchCalls()).toHaveLength(1)
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+    })
   })
 
   it('targets an account whose plan has no 5h window (five_hour: null)', async () => {

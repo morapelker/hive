@@ -23,6 +23,7 @@ import {
   type AutoSwitchWindowGroup,
   type ThresholdReading
 } from '@/lib/auto-switch-score'
+import { accountUsersKey, fetchOtherAccountUsers } from '@/lib/auto-switch-account-users'
 import { useUsageStore, normalizeUsage } from './useUsageStore'
 import { useAccountStore } from './useAccountStore'
 import { useSettingsStore } from './useSettingsStore'
@@ -67,7 +68,8 @@ export interface AutoSwitchThresholdSetting {
  * Provider-global "keep me on an account with usage left" mode: when the
  * ACTIVE account crosses a threshold, refresh the saved accounts that
  * could plausibly be viable and hop to the one pickAutoSwitchTarget prefers
- * (comfortably under the thresholds, soonest 7-day reset first) — then stay
+ * (comfortably under the thresholds, soonest 7-day reset first, an account
+ * other people are already on counting as resetting a day later) — then stay
  * armed for the next crossing. Mutually exclusive with a per-account
  * ScheduledSwitch.
  */
@@ -494,6 +496,12 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
               // the DB, so it refreshes anything this renderer hasn't seen
               // yet, and the post-sweep reload revalidates the cached list.
 
+              // Who else is on which account, asked for alongside the sweep
+              // so it costs the switch no extra time. It never rejects and
+              // gives up after a few seconds (empty: every account counts as
+              // free, the pick is then the reset order alone).
+              const otherUsersRequest = fetchOtherAccountUsers(provider)
+
               let results: RefreshAllResultItem[] | null = null
               let sweepFailed = false
               try {
@@ -505,6 +513,7 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
               } catch {
                 sweepFailed = true
               }
+              const otherUsers = await otherUsersRequest
 
               // The sweep awaited an IPC round-trip — the user may have
               // toggled auto-switch off (or re-armed it) in the meantime.
@@ -543,11 +552,17 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
                 .filter(
                   (c): c is { account: SavedAccountDTO; usage: UsageData } => c.usage !== null
                 )
-                .map((c) => ({ ...c, usage: autoSwitchUsage(c.usage, ignoreFable) }))
+                .map((c) => ({
+                  ...c,
+                  usage: autoSwitchUsage(c.usage, ignoreFable),
+                  otherUsers: otherUsers.get(accountUsersKey(c.account.email)) ?? 0
+                }))
                 .filter((c) => isBelowThresholds(c.usage, thresholds, now))
 
               // Prefers accounts comfortably under the thresholds, soonest
-              // 7-day reset first; otherwise the best headroom score.
+              // 7-day reset first — an account other people are already on
+              // ranks as resetting a day later; otherwise the best headroom
+              // score.
               const best = pickAutoSwitchTarget(candidates, thresholds, now)
               if (!best) {
                 toast.error(

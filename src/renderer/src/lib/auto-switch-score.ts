@@ -251,36 +251,71 @@ function sevenDayResetMs(usage: UsageData, nowMs: number): number {
   return isNaN(time) || time < nowMs ? Infinity : time
 }
 
+// What an account someone else is already on costs it in the "soonest 7-day
+// reset first" order: it is ranked as if its weekly window reset this much
+// later, so an account nobody is on wins even when it resets up to a day
+// after a shared one. The same flat day whether one person is on the account
+// or several.
+export const AUTO_SWITCH_SHARED_ACCOUNT_PENALTY_MS = 24 * 60 * 60_000
+
+/** What pickAutoSwitchTarget reads of a candidate account. */
+export interface AutoSwitchCandidate {
+  usage: UsageData
+  /**
+   * How many OTHER people are on the account right now (the organisation's
+   * members the usage popover draws on its row, without the caller). Absent
+   * or 0 when nobody is, or when that is not known.
+   */
+  otherUsers?: number
+}
+
+function otherUsersOf(candidate: AutoSwitchCandidate): number {
+  const count = candidate.otherUsers ?? 0
+  return Number.isFinite(count) && count > 0 ? count : 0
+}
+
 /**
  * Picks the auto-switch target among eligible candidates (all already below
  * `thresholds`). Comfortable candidates — every window at least
  * AUTO_SWITCH_TARGET_MARGIN_PERCENT points under its threshold — win, and
  * among them the one whose 7-day window resets soonest: its remaining weekly
  * usage is the first to expire, so it gets burned first, while accounts with
- * no running weekly window are kept in reserve. Ties go to the higher
+ * no running weekly window are kept in reserve. An account other people are
+ * already on counts as resetting AUTO_SWITCH_SHARED_ACCOUNT_PENALTY_MS later,
+ * which spreads people over the accounts instead of piling them onto one.
+ * Ties go to the account with fewer other people on it, then to the higher
  * headroom score. With no comfortable candidate the pick falls back to the
- * best headroom score. Null when there are no candidates.
+ * best headroom score (an exact tie going to fewer other people). Null when
+ * there are no candidates.
  */
-export function pickAutoSwitchTarget<T extends { usage: UsageData }>(
+export function pickAutoSwitchTarget<T extends AutoSwitchCandidate>(
   candidates: T[],
   thresholds: AutoSwitchThresholds,
   nowMs: number
 ): T | null {
   const byHeadroomDesc = (a: T, b: T): number =>
     scoreAccountHeadroom(b.usage, nowMs) - scoreAccountHeadroom(a.usage, nowMs)
+  const byFewerOtherUsers = (a: T, b: T): number => otherUsersOf(a) - otherUsersOf(b)
+  // Infinity (no running weekly window) stays Infinity: such an account is
+  // kept in reserve whoever is on it.
+  const rankedResetMs = (c: T): number =>
+    sevenDayResetMs(c.usage, nowMs) +
+    (otherUsersOf(c) > 0 ? AUTO_SWITCH_SHARED_ACCOUNT_PENALTY_MS : 0)
 
   const comfortable = candidates.filter((c) =>
     isBelowThresholds(c.usage, thresholds, nowMs, AUTO_SWITCH_TARGET_MARGIN_PERCENT)
   )
   if (comfortable.length > 0) {
     return [...comfortable].sort((a, b) => {
-      const resetA = sevenDayResetMs(a.usage, nowMs)
-      const resetB = sevenDayResetMs(b.usage, nowMs)
+      const resetA = rankedResetMs(a)
+      const resetB = rankedResetMs(b)
       // Infinity - Infinity is NaN, so equal resets must short-circuit.
-      return resetA === resetB ? byHeadroomDesc(a, b) : resetA - resetB
+      return resetA === resetB
+        ? byFewerOtherUsers(a, b) || byHeadroomDesc(a, b)
+        : resetA - resetB
     })[0]
   }
-  return [...candidates].sort(byHeadroomDesc)[0] ?? null
+  return [...candidates].sort((a, b) => byHeadroomDesc(a, b) || byFewerOtherUsers(a, b))[0] ?? null
 }
 
 /** Why an account the user removed from auto-switch can't be its target. */

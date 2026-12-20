@@ -109,9 +109,11 @@ describe('pickAutoSwitchTarget', () => {
   const candidate = (
     id: string,
     data: UsageData,
-    sevenDayResetsAt?: string | null
-  ): { id: string; usage: UsageData } => ({
+    sevenDayResetsAt?: string | null,
+    otherUsers?: number
+  ): { id: string; usage: UsageData; otherUsers?: number } => ({
     id,
+    ...(otherUsers === undefined ? {} : { otherUsers }),
     usage:
       sevenDayResetsAt === undefined
         ? data
@@ -199,6 +201,113 @@ describe('pickAutoSwitchTarget', () => {
         candidate('most-headroom', usage(20, 82), inHours(100))
       ])
     ).toBe('most-headroom')
+  })
+
+  describe('accounts other people are already on', () => {
+    it('prefers a free account that resets up to a day later over a shared one', () => {
+      expect(
+        pick([
+          candidate('shared', usage(20, 20), inHours(48), 1),
+          candidate('free', usage(20, 20), inHours(60), 0)
+        ])
+      ).toBe('free')
+      // Exactly one day later still goes to the free account.
+      expect(
+        pick([
+          candidate('shared', usage(20, 20), inHours(48), 1),
+          candidate('free', usage(20, 20), inHours(72), 0)
+        ])
+      ).toBe('free')
+    })
+
+    it('still prefers the shared account when the free one resets more than a day later', () => {
+      expect(
+        pick([
+          candidate('shared', usage(20, 20), inHours(48), 1),
+          candidate('free', usage(20, 20), inHours(73), 0)
+        ])
+      ).toBe('shared')
+    })
+
+    it('charges the same single day however many people are on the account', () => {
+      // Three people cost the account one day, not three: the free account
+      // resetting 30 hours later loses.
+      expect(
+        pick([
+          candidate('crowded', usage(20, 20), inHours(48), 3),
+          candidate('free', usage(20, 20), inHours(78), 0)
+        ])
+      ).toBe('crowded')
+      // Both shared: both pay the day, so the sooner reset wins as before.
+      expect(
+        pick([
+          candidate('crowded-sooner', usage(20, 20), inHours(48), 3),
+          candidate('one-user-later', usage(20, 20), inHours(50), 1)
+        ])
+      ).toBe('crowded-sooner')
+    })
+
+    it('breaks a tie on the ranked reset by fewer people, then by headroom', () => {
+      expect(
+        pick([
+          candidate('three-users', usage(5, 5), inHours(48), 3),
+          candidate('one-user', usage(50, 50), inHours(48), 1)
+        ])
+      ).toBe('one-user')
+      // No running weekly window on either: the free one first.
+      expect(
+        pick([candidate('shared', usage(5, 5), null, 2), candidate('free', usage(50, 50), null, 0)])
+      ).toBe('free')
+      expect(
+        pick([
+          candidate('fuller', usage(50, 50), inHours(48), 2),
+          candidate('emptier', usage(5, 5), inHours(48), 2)
+        ])
+      ).toBe('emptier')
+    })
+
+    it('keeps accounts without a running 7-day window in reserve, shared or not', () => {
+      expect(
+        pick([
+          candidate('idle-free', usage(0, 0), null, 0),
+          candidate('running-shared', usage(50, 50), inHours(150), 4)
+        ])
+      ).toBe('running-shared')
+    })
+
+    it('does not let a free account past the comfort margin', () => {
+      expect(
+        pick([
+          candidate('free-but-hot', usage(85, 10), inHours(1), 0),
+          candidate('shared-comfortable', usage(10, 10), inHours(100), 2)
+        ])
+      ).toBe('shared-comfortable')
+    })
+
+    it('in the fallback only breaks an exact headroom tie', () => {
+      expect(
+        pick([
+          candidate('shared-more-headroom', usage(20, 82), inHours(100), 2),
+          candidate('free-less-headroom', usage(88, 85), inHours(1), 0)
+        ])
+      ).toBe('shared-more-headroom')
+      expect(
+        pick([
+          candidate('shared', usage(85, 85), inHours(10), 1),
+          candidate('free', usage(85, 85), inHours(10), 0)
+        ])
+      ).toBe('free')
+    })
+
+    it('reads a missing, negative or non-finite count as nobody', () => {
+      expect(
+        pick([
+          candidate('unknown', usage(20, 20), inHours(48)),
+          candidate('negative', usage(20, 20), inHours(49), -2),
+          candidate('nan', usage(20, 20), inHours(50), NaN)
+        ])
+      ).toBe('unknown')
+    })
   })
 })
 
