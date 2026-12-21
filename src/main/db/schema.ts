@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 67
+export const CURRENT_SCHEMA_VERSION = 68
 
 /**
  * "Implement document" flow (v55). `document_runs` is one spec document turned into tickets
@@ -1334,5 +1334,16 @@ DROP TABLE IF EXISTS diff_comments;`
     // project) are added idempotently by safeAddColumn() in database.ts.
     up: AUTOMATIONS_TABLES_SQL,
     down: AUTOMATIONS_TABLES_DROP_SQL
+  },
+  {
+    version: 68,
+    name: 'add_ticket_shortcut_tag',
+    // The follow-up shortcut last sent to a ticket's session, as the card draws it (JSON, see
+    // shared/lib/ticket-shortcut-tag.ts). NULL, which every row from before the column reads,
+    // is a ticket no shortcut was sent to since its last prompt.
+    up: `-- NOTE: ALTER TABLE for kanban_tickets.shortcut_tag and
+         -- markdown_kanban_card_state.shortcut_tag is handled idempotently by safeAddColumn()
+         -- in database.ts to avoid "duplicate column" errors.`,
+    down: `-- SQLite cannot drop columns; this is a no-op for safety`
   }
 ]

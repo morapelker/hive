@@ -14,7 +14,8 @@ import type {
   KanbanTicketUpdate,
   MarkdownCardDiagnostic,
   TicketDependency,
-  TicketLabel
+  TicketLabel,
+  TicketShortcutTag
 } from '../../../main/db'
 import { isTicketLabelColorToken, TICKET_LABELS_MAX } from '../../../shared/lib/ticket-labels'
 import type { DocumentFlowService } from '../../../main/services/document-flow/document-flow-service'
@@ -231,6 +232,20 @@ const ticketLabelSchema = z
   .strict() satisfies z.ZodType<TicketLabel>
 /** A ticket's labels: always the full list (an update replaces the stored one). */
 const ticketLabelsSchema = z.array(ticketLabelSchema).max(TICKET_LABELS_MAX)
+/**
+ * The follow-up shortcut last sent to a ticket's session (shared/lib/ticket-shortcut-tag.ts).
+ * Generous bounds, as for a label: the DB parser normalises the title and cuts it.
+ */
+const ticketShortcutTagSchema = z
+  .object({
+    title: z
+      .string()
+      .max(256)
+      .refine((title) => title.trim().length > 0, 'Shortcut title is required'),
+    color: z.string().refine(isTicketLabelColorToken, 'Invalid shortcut colour'),
+    in_flight: z.boolean()
+  })
+  .strict() satisfies z.ZodType<TicketShortcutTag>
 
 const kanbanTicketCreateSchema = z
   .object({
@@ -318,6 +333,7 @@ const kanbanTicketUpdateSchema = z
     goal_success_criteria: z.string().nullable().optional(),
     note: z.string().nullable().optional(),
     labels: ticketLabelsSchema.optional(),
+    shortcut_tag: ticketShortcutTagSchema.nullable().optional(),
     archived_at: z.string().nullable().optional(),
     auto_approve_plan: z.boolean().optional(),
     unread: z.boolean().optional(),

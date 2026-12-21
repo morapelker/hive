@@ -194,6 +194,7 @@ import { launchSavedPrdFlowDraft, useLivePrdFlowDraft } from '@/lib/prd-flow/dra
 import { usePrdFlowStore, useTicketPrdFlow } from '@/stores/usePrdFlowStore'
 import { useRunCheckouts } from './useRunCheckouts'
 import { copyTicketLabelsForNewTicket, ticketLabelsOf } from '@shared/lib/ticket-labels'
+import { ticketShortcutTagOf } from '@shared/lib/ticket-shortcut-tag'
 import { DocumentRunTicketBody } from '@/components/document-flow/DocumentRunTicketBody'
 import { DocumentRunPRLinks } from '@/components/document-flow/DocumentRunPRActions'
 import { DocumentRunChildren } from '@/components/document-flow/DocumentRunChildren'
@@ -2256,9 +2257,12 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
             </div>
 
             {/* Labels: their own full-width row right under the title, every one shown (they
-                wrap), apart from the system pills below. Read-only on another Mac's ticket. */}
+                wrap), apart from the system pills below.
+                The tag of the follow-up shortcut last sent to the ticket leads the row. */}
             <TicketLabelRow
               labels={ticketLabels}
+              // The follow-up shortcut last sent to the session, until its next prompt
+              shortcutTag={ticketShortcutTagOf(ticket)}
               // Above the dragon too, which reaches past the title on a run's ticket
               className={isDocumentRunTicket ? 'relative z-[3]' : undefined}
             />

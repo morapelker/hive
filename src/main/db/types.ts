@@ -1,6 +1,7 @@
 import type { CustomProjectCommand } from '@shared/lib/custom-commands'
 import type { ProjectShellCommand } from '@shared/lib/shell-commands'
 import type { TicketLabel } from '@shared/lib/ticket-labels'
+import type { TicketShortcutTag } from '@shared/lib/ticket-shortcut-tag'
 import type { AgentSdk } from '@shared/types/agent-sdk'
 
 /** Project discriminator: 'git' = a regular repo project, 'connection' = a saved connection project. */
@@ -557,6 +558,7 @@ export type {
   SavedTicketLabelChange,
   SavedTicketLabelMutationResult
 } from '@shared/lib/ticket-labels'
+export type { TicketShortcutTag } from '@shared/lib/ticket-shortcut-tag'
 
 export interface KanbanTicket {
   id: string
@@ -594,6 +596,14 @@ export interface KanbanTicket {
    * (read it with ticketLabelsOf).
    */
   labels?: TicketLabel[]
+  /**
+   * The follow-up shortcut last sent to the ticket's session, drawn on the card as the
+   * shortcut's button is (shared/lib/ticket-shortcut-tag.ts): set when a shortcut is sent, gone
+   * with the next prompt to that session. Display-only, like the labels: MUST NOT be included
+   * in any LLM prompt or the markdown card file. Left out of a ticket that has none
+   * (read it with ticketShortcutTagOf).
+   */
+  shortcut_tag?: TicketShortcutTag | null
   /** True when auto-created by the "automatically create ticket" setting on a session's first message. */
   created_from_session: boolean
   /** One-shot: auto-approve the next claude-cli ExitPlanMode plan, then self-clears. */
@@ -679,6 +689,8 @@ export interface KanbanTicketUpdate {
   note?: string | null
   /** The full list (replaces the stored one). */
   labels?: TicketLabel[]
+  /** The tag to show, or null to take it away. */
+  shortcut_tag?: TicketShortcutTag | null
   auto_approve_plan?: boolean
   unread?: boolean
   awaiting_completion?: boolean

@@ -405,6 +405,111 @@ describe('KanbanTicketModal follow-up shortcuts', () => {
     await waitFor(() => expect(screen.queryByTestId('kanban-ticket-modal')).not.toBeInTheDocument())
   })
 
+  it('tags the ticket with the shortcut’s title and colour, after the move and before the send is reported', async () => {
+    openModal(reviewTicket, [production, runTests])
+    const order: string[] = []
+    useKanbanStore.setState({
+      moveTicket: vi.fn(async () => {
+        order.push('move')
+      }),
+      updateTicket: vi.fn(async (_id, _project, data) => {
+        const working = useWorktreeStatusStore.getState().sessionStatuses['session-1']?.status
+        order.push(`${Object.keys(data).join('+')}:${working ?? 'idle'}`)
+      })
+    })
+
+    fireEvent.click(await screen.findByTestId(`followup-shortcut-${runTests.id}`))
+
+    await waitFor(() => expect(followupMocks.sendFollowupToSession).toHaveBeenCalledTimes(1))
+    expect(useKanbanStore.getState().updateTicket).toHaveBeenCalledWith('ticket-1', 'project-1', {
+      shortcut_tag: { title: 'Run tests', color: 'purple', in_flight: true }
+    })
+    // A column change ends a tag's flight, and the board reads a send reported while the tag
+    // is in flight as the shortcut's own: so the tag is written between the two. (The board
+    // of this test never sees the mocked move, so it asks for the move again on the report.)
+    expect(order.slice(0, 2)).toEqual(['move', 'shortcut_tag:idle'])
+    expect(order.filter((step) => step !== 'move')).toEqual([
+      'shortcut_tag:idle',
+      'mode+plan_ready:working'
+    ])
+  })
+
+  it('sends the prompt all the same when the tag cannot be saved', async () => {
+    openModal(reviewTicket, [production])
+    useKanbanStore.setState({
+      updateTicket: vi.fn(async (_id, _project, data) => {
+        if ('shortcut_tag' in data) throw new Error('Unrecognized key')
+      })
+    })
+
+    fireEvent.click(await screen.findByTestId(`followup-shortcut-${production.id}`))
+
+    await waitFor(() =>
+      expect(followupMocks.sendFollowupToSession).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'session-1', prompt: production.prompt })
+      )
+    )
+    expect(toast.success).toHaveBeenCalledWith('Sent “Production”')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('takes the tag back when the prompt could not be delivered', async () => {
+    openModal(reviewTicket, [production])
+    // The board as the two writes leave it: the ticket In Progress, with the tag on it
+    const patchTicket = (id: string, projectId: string, data: object): void => {
+      useKanbanStore.setState((state) => ({
+        tickets: new Map([
+          [
+            projectId,
+            (state.tickets.get(projectId) ?? []).map((t) => (t.id === id ? { ...t, ...data } : t))
+          ]
+        ])
+      }))
+    }
+    const updateTicket = vi.fn(async (id: string, projectId: string, data: object) => {
+      patchTicket(id, projectId, data)
+    })
+    useKanbanStore.setState({
+      updateTicket,
+      moveTicket: vi.fn(async (id: string, projectId: string, column: KanbanTicket['column']) => {
+        patchTicket(id, projectId, { column })
+      })
+    })
+    followupMocks.sendFollowupToSession.mockRejectedValue(new Error('Session not found'))
+
+    fireEvent.click(await screen.findByTestId(`followup-shortcut-${production.id}`))
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('Failed to send followup: Session not found')
+    )
+    await waitFor(() =>
+      expect(updateTicket).toHaveBeenLastCalledWith('ticket-1', 'project-1', { shortcut_tag: null })
+    )
+    // Not before: the send the dialog reported was the shortcut's own
+    expect(updateTicket.mock.calls.map(([, , data]) => Object.keys(data).join('+'))).toEqual([
+      'shortcut_tag',
+      'mode+plan_ready',
+      'shortcut_tag'
+    ])
+  })
+
+  it('puts no tag on the ticket for a follow-up typed in the box', async () => {
+    openModal(reviewTicket, [production])
+
+    fireEvent.change(await screen.findByTestId('review-followup-input'), {
+      target: { value: 'also update the changelog' }
+    })
+    fireEvent.click(screen.getByTestId('review-send-followup-btn'))
+
+    await waitFor(() =>
+      expect(followupMocks.sendFollowupToSession).toHaveBeenCalledWith(
+        expect.objectContaining({ prompt: 'also update the changelog' })
+      )
+    )
+    const updates = vi.mocked(useKanbanStore.getState().updateTicket).mock.calls
+    expect(updates.some(([, , data]) => 'shortcut_tag' in data)).toBe(false)
+  })
+
   it('sends to a CLI agent’s session too', async () => {
     openModal(reviewTicket, [production], 'claude-code-cli')
 

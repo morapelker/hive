@@ -19,6 +19,11 @@ import {
   parseTicketLabels,
   type TicketLabel
 } from '@shared/lib/ticket-labels'
+import {
+  parseTicketShortcutTag,
+  settleTicketShortcutTag,
+  type TicketShortcutTag
+} from '@shared/lib/ticket-shortcut-tag'
 
 import { getDatabase } from '../db'
 import { normalizeKanbanBatchDrafts } from '../db/kanban-batch'
@@ -139,6 +144,11 @@ interface MarkdownRuntimeState {
    * the card's frontmatter: agents read the .md files, and labels must not reach a model.
    */
   labels: TicketLabel[]
+  /**
+   * The follow-up shortcut last sent to the card's session (shared/lib/ticket-shortcut-tag.ts).
+   * Display-only like the labels, so it lives here and never in the card's frontmatter.
+   */
+  shortcut_tag: TicketShortcutTag | null
   attachments: unknown[]
   plan_ready: boolean
   auto_approve_plan: boolean
@@ -174,6 +184,7 @@ function emptyRuntimeState(): MarkdownRuntimeState {
     worktree_id: null,
     note: null,
     labels: [],
+    shortcut_tag: null,
     attachments: [],
     plan_ready: false,
     auto_approve_plan: false,
@@ -792,6 +803,11 @@ class MarkdownKanbanBackend implements KanbanBackend {
         // paused session only ever arms it on an in-progress ticket); an
         // explicit data.awaiting_completion below wins.
         runtimeUpdates.awaiting_completion = false
+        // The shortcut tag stays, but its flight ends: the turn its shortcut started is
+        // behind the card now. An explicit data.shortcut_tag below wins.
+        if (card.ticket.shortcut_tag?.in_flight) {
+          runtimeUpdates.shortcut_tag = settleTicketShortcutTag(card.ticket.shortcut_tag)
+        }
       }
       runtimeUpdates.last_known_column = data.column
     }
@@ -820,6 +836,10 @@ class MarkdownKanbanBackend implements KanbanBackend {
     if (data.note !== undefined) runtimeUpdates.note = data.note
     // Runtime row only, never publicUpdates: labels must stay out of the card file.
     if (data.labels !== undefined) runtimeUpdates.labels = data.labels
+    // Runtime row only as well: the shortcut tag is display-only like the labels.
+    if (data.shortcut_tag !== undefined) {
+      runtimeUpdates.shortcut_tag = parseTicketShortcutTag(data.shortcut_tag)
+    }
     if (data.model_provider_id !== undefined)
       runtimeUpdates.model_provider_id = data.model_provider_id
     if (data.model_id !== undefined) runtimeUpdates.model_id = data.model_id
@@ -875,7 +895,11 @@ class MarkdownKanbanBackend implements KanbanBackend {
             unread: column === 'review',
             // Only a paused in-progress session sets awaiting_completion; any
             // column change drops it.
-            awaiting_completion: false
+            awaiting_completion: false,
+            // The shortcut tag stays, but its flight ends with the column change.
+            ...(card.ticket.shortcut_tag?.in_flight
+              ? { shortcut_tag: settleTicketShortcutTag(card.ticket.shortcut_tag) }
+              : {})
           }
         : { last_known_column: column },
       false
@@ -1669,6 +1693,7 @@ class MarkdownKanbanBackend implements KanbanBackend {
       goal_success_criteria: nullableString(frontmatter.goal_success_criteria),
       note: runtime.note,
       labels: runtime.labels,
+      ...(runtime.shortcut_tag ? { shortcut_tag: runtime.shortcut_tag } : {}),
       created_from_session: false,
       auto_approve_plan: runtime.auto_approve_plan,
       unread: runtime.unread,
@@ -1703,19 +1728,25 @@ class MarkdownKanbanBackend implements KanbanBackend {
       const firstSight = runtime.last_known_column === null
       const unread = firstSight ? runtime.unread : card.ticket.column === 'review'
       const awaitingCompletion = firstSight ? runtime.awaiting_completion : false
+      // And it ends the flight of the shortcut tag, as a move in the app does.
+      const shortcutTag = firstSight
+        ? runtime.shortcut_tag
+        : settleTicketShortcutTag(runtime.shortcut_tag)
       this.recordSeenColumn(
         projectId,
         card.ticket.id,
         card.ticket.column,
         columnChangedAt,
         unread,
-        awaitingCompletion
+        awaitingCompletion,
+        shortcutTag
       )
       runtime = {
         ...runtime,
         column_changed_at: columnChangedAt,
         unread,
-        awaiting_completion: awaitingCompletion
+        awaiting_completion: awaitingCompletion,
+        shortcut_tag: shortcutTag
       }
     }
     const ticket: KanbanTicket = {
@@ -1731,6 +1762,7 @@ class MarkdownKanbanBackend implements KanbanBackend {
       pending_launch_config: runtime.pending_launch_config,
       note: runtime.note,
       labels: runtime.labels,
+      shortcut_tag: runtime.shortcut_tag ?? undefined,
       model_provider_id: runtime.model_provider_id,
       model_id: runtime.model_id,
       model_variant: runtime.model_variant,
@@ -1828,6 +1860,7 @@ class MarkdownKanbanBackend implements KanbanBackend {
           worktree_id: string | null
           note: string | null
           labels: string | null
+          shortcut_tag: string | null
           attachments: string | null
           plan_ready: number
           auto_approve_plan: number
@@ -1852,6 +1885,7 @@ class MarkdownKanbanBackend implements KanbanBackend {
       worktree_id: row.worktree_id,
       note: row.note,
       labels: parseTicketLabels(row.labels),
+      shortcut_tag: parseTicketShortcutTag(row.shortcut_tag),
       attachments: parseJsonArray(row.attachments),
       plan_ready: row.plan_ready === 1,
       auto_approve_plan: row.auto_approve_plan === 1,
@@ -1905,6 +1939,11 @@ class MarkdownKanbanBackend implements KanbanBackend {
     if (data.labels !== undefined) {
       updates.push('labels = ?')
       values.push(JSON.stringify(parseTicketLabels(data.labels)))
+    }
+    if (data.shortcut_tag !== undefined) {
+      const shortcutTag = parseTicketShortcutTag(data.shortcut_tag)
+      updates.push('shortcut_tag = ?')
+      values.push(shortcutTag ? JSON.stringify(shortcutTag) : null)
     }
     if (data.attachments !== undefined) {
       updates.push('attachments = ?')
@@ -1974,15 +2013,24 @@ class MarkdownKanbanBackend implements KanbanBackend {
     column: string,
     columnChangedAt: string | null,
     unread: boolean,
-    awaitingCompletion: boolean
+    awaitingCompletion: boolean,
+    shortcutTag: TicketShortcutTag | null
   ): void {
     this.ensureRuntime(projectId, cardId)
     getDatabase()
       .getRawDb()
       .prepare(
-        'UPDATE markdown_kanban_card_state SET last_known_column = ?, column_changed_at = ?, unread = ?, awaiting_completion = ? WHERE project_id = ? AND card_id = ?'
+        'UPDATE markdown_kanban_card_state SET last_known_column = ?, column_changed_at = ?, unread = ?, awaiting_completion = ?, shortcut_tag = ? WHERE project_id = ? AND card_id = ?'
       )
-      .run(column, columnChangedAt, unread ? 1 : 0, awaitingCompletion ? 1 : 0, projectId, cardId)
+      .run(
+        column,
+        columnChangedAt,
+        unread ? 1 : 0,
+        awaitingCompletion ? 1 : 0,
+        shortcutTag ? JSON.stringify(shortcutTag) : null,
+        projectId,
+        cardId
+      )
   }
 
   private markRuntimeSeen(projectId: string, cardId: string, filePath: string): void {

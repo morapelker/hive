@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import type { TicketLabel } from '@shared/lib/ticket-labels'
-import { TicketLabelChip, TicketLabelRow } from './TicketLabelChip'
+import { TicketLabelChip, TicketLabelRow, TicketShortcutTagChip } from './TicketLabelChip'
 
 const joy: TicketLabel = { id: 'lbl-joy', kind: 'saved', name: 'Waiting for Joy', color: 'yellow' }
 const until: TicketLabel = { id: 'once-1', kind: 'once', name: 'Waiting until 21/10', color: 'gray' }
@@ -40,10 +40,52 @@ describe('TicketLabelChip', () => {
   })
 })
 
+describe('TicketShortcutTagChip', () => {
+  it('draws the title as typed, like the shortcut’s button, on the shortcut’s colour', () => {
+    render(<TicketShortcutTagChip tag={{ title: 'Production', color: 'green' }} />)
+    const chip = screen.getByTestId('ticket-shortcut-tag')
+    expect(chip).toHaveTextContent('Production')
+    expect(chip).not.toHaveClass('uppercase')
+    expect(chip).toHaveClass('rounded-md', 'font-medium')
+    expect(chip.className).toContain('bg-green-500/12')
+    expect(chip).toHaveAttribute('data-color', 'green')
+    expect(chip).toHaveAttribute('title', 'Shortcut sent: Production')
+  })
+
+  it('is gray for a colour token it does not know', () => {
+    render(<TicketShortcutTagChip tag={{ title: 'From a newer build', color: 'ultraviolet' }} />)
+    expect(screen.getByTestId('ticket-shortcut-tag').className).toContain('bg-neutral-500/12')
+  })
+})
+
 describe('TicketLabelRow', () => {
   it('renders nothing without labels', () => {
     const { container } = render(<TicketLabelRow labels={[]} />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('renders nothing without labels and without a shortcut tag', () => {
+    const { container } = render(<TicketLabelRow labels={[]} shortcutTag={null} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('shows the shortcut tag of a ticket that has no labels', () => {
+    render(<TicketLabelRow labels={[]} shortcutTag={{ title: 'Production', color: 'green' }} />)
+    const row = screen.getByTestId('ticket-labels')
+    expect(within(row).getByTestId('ticket-shortcut-tag')).toHaveTextContent('Production')
+    expect(within(row).queryByTestId('ticket-label-chip')).not.toBeInTheDocument()
+  })
+
+  it('leads the labels with the shortcut tag', () => {
+    render(
+      <TicketLabelRow labels={[joy, until]} shortcutTag={{ title: 'Production', color: 'green' }} />
+    )
+    const row = screen.getByTestId('ticket-labels')
+    expect(Array.from(row.children).map((chip) => chip.textContent)).toEqual([
+      'Production',
+      'Waiting for Joy',
+      'Waiting until 21/10'
+    ])
   })
 
   it('shows every label in order, wrapping, with no overflow chip', () => {

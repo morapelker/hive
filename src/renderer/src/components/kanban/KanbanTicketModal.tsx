@@ -107,6 +107,7 @@ import { isCliQuestionResolutionEntry } from '@/lib/session-status-guards'
 import { FollowupInput } from './FollowupInput'
 import { FollowupShortcutsBar } from './FollowupShortcutsBar'
 import type { FollowupShortcut } from '@/lib/followup-shortcuts'
+import { makeTicketShortcutTag, type TicketShortcutTag } from '@shared/lib/ticket-shortcut-tag'
 import type { Attachment, AttachmentInput } from '@/components/sessions/AttachmentPreview'
 import { isImageMime, MAX_ATTACHMENTS } from '@/lib/file-attachment-utils'
 import { useDropZone } from '@/hooks/useDropZone'
@@ -339,6 +340,18 @@ type MoveTicketFn = (
 ) => Promise<void>
 
 /**
+ * Takes back the tag of a follow-up shortcut whose prompt did not go out: the card must not
+ * say the ticket was told something it was not. Left alone when the ticket's tag is no longer
+ * that one (a newer send replaced it).
+ */
+function dropUnsentShortcutTag(ticketId: string, projectId: string, tag: TicketShortcutTag): void {
+  const store = useKanbanStore.getState()
+  const current = store.tickets.get(projectId)?.find((t) => t.id === ticketId)?.shortcut_tag
+  if (!current || current.title !== tag.title || current.color !== tag.color) return
+  store.updateTicket(ticketId, projectId, { shortcut_tag: null }).catch(() => {})
+}
+
+/**
  * Sends a follow-up to the session of a ticket that rests in Review or Merged, the way the
  * review dialog does: the ticket goes back to In Progress and the dialog closes at once, and
  * the prompt is delivered behind them. Used by the follow-up box and the follow-up shortcuts.
@@ -354,6 +367,11 @@ async function sendTicketFollowupAndClose(opts: {
   onClose: () => void
   /** The toast shown once the ticket is on its way. */
   sentMessage?: string
+  /**
+   * The send is a follow-up shortcut's: its title and colour go on the ticket's card, and stay
+   * there until another prompt goes to the session.
+   */
+  shortcutTag?: TicketShortcutTag | null
 }): Promise<void> {
   const { ticket, prompt, mode, moveTicket, updateTicket, onClose } = opts
   const sessionId = ticket.current_session_id
@@ -370,6 +388,22 @@ async function sendTicketFollowupAndClose(opts: {
   const projectId = ticket.project_id
   const currentAttachments = [...opts.attachments]
 
+  // A shortcut's tag goes on the card after the move (a column change ends a tag's flight)
+  // and before the send is reported below: the board then reads that report, and the ones
+  // the delivery adds, as the shortcut's own prompt and not as the next one, which is what
+  // takes the tag away. Any other follow-up is that next prompt: the board drops the tag of
+  // an earlier shortcut when the send is reported.
+  // The tag is for show: a failure to write it never holds the prompt back.
+  let shortcutTag = opts.shortcutTag ?? null
+  if (shortcutTag) {
+    try {
+      await updateTicket(ticketId, projectId, { shortcut_tag: shortcutTag })
+    } catch (err) {
+      console.warn('[KanbanTicketModal] shortcut tag not saved:', err)
+      shortcutTag = null
+    }
+  }
+
   // Mark the session as busy NOW so the kanban card shows the progress bar
   // the moment the modal closes (sendFollowupToSession would set this too,
   // but only after async DB calls — the card would look idle in between).
@@ -381,7 +415,13 @@ async function sendTicketFollowupAndClose(opts: {
     .getState()
     .setSessionStatus(sessionId, isPlanLike(mode) ? 'planning' : 'working')
 
-  await updateTicket(ticketId, projectId, { mode, plan_ready: false })
+  try {
+    await updateTicket(ticketId, projectId, { mode, plan_ready: false })
+  } catch (err) {
+    // Nothing is sent after this
+    if (shortcutTag) dropUnsentShortcutTag(ticketId, projectId, shortcutTag)
+    throw err
+  }
   toast.success(opts.sentMessage ?? 'Followup sent')
   onClose()
 
@@ -399,6 +439,7 @@ async function sendTicketFollowupAndClose(opts: {
     const reason = err instanceof Error ? err.message : String(err)
     toast.error(`Failed to send followup: ${reason}`)
     useWorktreeStatusStore.getState().clearSessionStatus(sessionId)
+    if (shortcutTag) dropUnsentShortcutTag(ticketId, projectId, shortcutTag)
   })
 }
 
@@ -1079,7 +1120,8 @@ function KanbanTicketModalContent({
           moveTicket,
           updateTicket,
           onClose: forceClose,
-          sentMessage: `Sent “${shortcut.title}”`
+          sentMessage: `Sent “${shortcut.title}”`,
+          shortcutTag: makeTicketShortcutTag(shortcut)
         })
       } catch (err) {
         console.error('[KanbanTicketModal] handleSendShortcut failed:', err)

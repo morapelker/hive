@@ -50,6 +50,7 @@ export type {
   SavedTicketLabelUpdate,
   SavedTicketLabelChange,
   SavedTicketLabelMutationResult,
+  TicketShortcutTag,
   KanbanTicket,
   KanbanTicketCreate,
   KanbanTicketBatchCreate,
