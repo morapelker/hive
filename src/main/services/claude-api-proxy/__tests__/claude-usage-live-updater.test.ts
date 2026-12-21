@@ -25,7 +25,7 @@ const TOKEN_B = 'fp-token-b'
 function bodyFor(accountUuid: string): Buffer {
   return Buffer.from(
     JSON.stringify({
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       messages: [{ role: 'user', content: 'hello' }],
       metadata: {
         user_id: JSON.stringify({ device_id: 'd', account_uuid: accountUuid, session_id: 's' })

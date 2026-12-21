@@ -234,7 +234,7 @@ describe('extractClaudeAccountUuid', () => {
   it('finds the uuid even when metadata trails a large messages array', () => {
     const body = Buffer.from(
       JSON.stringify({
-        model: 'claude-opus-5-5',
+        model: 'claude-opus-5-6',
         messages: [{ role: 'user', content: 'x'.repeat(200_000) }],
         metadata,
         stream: true

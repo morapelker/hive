@@ -65,7 +65,7 @@ describe('ClaudeCodeImplementer model catalog', () => {
     const info = await impl.getModelInfo('any', 'opus')
     expect(info).toEqual({
       id: 'opus',
-      name: 'Opus 5.5',
+      name: 'Opus 5.6',
       limit: { context: 1000000, output: 32000 }
     })
   })
@@ -83,7 +83,7 @@ describe('ClaudeCodeImplementer model catalog', () => {
     const info = await impl.getModelInfo('any', 'sonnet')
     expect(info).toEqual({
       id: 'sonnet',
-      name: 'Sonnet 5.5',
+      name: 'Sonnet 5.6',
       limit: { context: 200000, output: 16000 }
     })
   })
