@@ -1127,6 +1127,24 @@ describe('reapCliTerminal (session profiler stop, session stays resumable)', () 
     expect(isClaudeCliTurnPaused(SESSION)).toBe(false)
   })
 
+  it('reports a finished turn as paused while a wakeup is scheduled for later', async () => {
+    // The wakeup did not hold the turn open, but it lives in the CLI process: a session that
+    // counts as idle is offered for stopping, and the wakeup would never fire.
+    await createClaudeCliTerminal(SESSION, {})
+    const calls = mocks.subscribeClaudeCliStatus.mock.calls as unknown as Array<
+      [(payload: unknown) => void]
+    >
+    const subscriber = calls.at(-1)?.[0]
+    subscriber?.({
+      sessionId: SESSION,
+      status: 'completed',
+      metadata: { completion: 'completed', pendingWakeups: 0, laterWakeups: 1 }
+    })
+    expect(isClaudeCliTurnPaused(SESSION)).toBe(true)
+    subscriber?.({ sessionId: SESSION, status: 'working' })
+    expect(isClaudeCliTurnPaused(SESSION)).toBe(false)
+  })
+
   it('refuses ids that are not live agent CLIs', () => {
     mocks.ptyService.has.mockReturnValue(true)
     expect(reapCliTerminal('plain-shell-tab')).toBe(false)

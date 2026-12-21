@@ -747,7 +747,9 @@ export const useSessionStore = create<SessionState>()(
             if (entry?.status === 'plan_ready') return true
             // A turn that only paused (a scheduled wakeup, /loop, a cron, a
             // monitor): those live in the CLI process and die with it.
-            if (isPausedSessionEntry(entry) || (entry?.pendingWakeups ?? 0) > 0) return true
+            // So does a wakeup scheduled for later, which did not hold the turn open.
+            if (isPausedSessionEntry(entry)) return true
+            if ((entry?.pendingWakeups ?? 0) > 0 || (entry?.laterWakeups ?? 0) > 0) return true
             return sessionId in statusState.backgroundWorkBySession
           }
           // Decided here rather than when the modal opened: the ticket can

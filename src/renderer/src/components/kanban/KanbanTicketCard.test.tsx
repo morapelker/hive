@@ -299,6 +299,52 @@ describe('KanbanTicketCard still-waiting mark (paused Claude CLI session)', () =
     expect(screen.queryByTestId('ticket-unread-dot')).toBeNull()
   })
 
+  it('says on the hourglass which scheduled wake-up the paused session waits for', () => {
+    // In local time, so the clock on the card does not depend on the time zone.
+    const wakesAt = new Date(2026, 11, 21, 20, 10).getTime()
+    useWorktreeStatusStore.setState({
+      sessionStatuses: {
+        'session-1': {
+          status: 'completed',
+          timestamp: 0,
+          completion: 'waiting',
+          pendingTasks: 0,
+          pendingWakeups: 1,
+          nextWakeupAt: wakesAt
+        }
+      }
+    })
+
+    render(<KanbanTicketCard ticket={pausedTicket} />)
+
+    expect(screen.getByTestId('ticket-awaiting-completion')).toHaveAttribute(
+      'title',
+      'Still waiting: the agent paused and will be woken by a scheduled wake-up at 20:10'
+    )
+    expect(screen.getByTestId('ticket-awaiting-wakeup-time')).toHaveTextContent('20:10')
+  })
+
+  it('says on the hourglass that a turn stopped by the user will not finish by itself', () => {
+    useWorktreeStatusStore.setState({
+      sessionStatuses: {
+        'session-1': {
+          status: 'completed',
+          timestamp: 0,
+          completion: 'none',
+          reason: 'user_interrupt'
+        }
+      }
+    })
+
+    render(<KanbanTicketCard ticket={pausedTicket} />)
+
+    expect(screen.getByTestId('ticket-awaiting-completion')).toHaveAttribute(
+      'title',
+      'The turn was stopped before the agent finished. Send the session a prompt to continue, or move the ticket yourself'
+    )
+    expect(screen.queryByTestId('ticket-awaiting-wakeup-time')).toBeNull()
+  })
+
   it('shows the progress bar, not the hourglass, once the paused session is working again', () => {
     useWorktreeStatusStore.setState({
       sessionStatuses: { 'session-1': { status: 'working', timestamp: 0 } }

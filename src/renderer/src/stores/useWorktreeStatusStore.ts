@@ -70,8 +70,12 @@ export interface SessionStatusEntry {
   pendingTasks?: number
   /** Claude CLI Stop: of `pendingTasks`, the Monitor watches. */
   pendingMonitors?: number
-  /** Claude CLI Stop: the scheduled wakeups pending at stop time. */
+  /** Claude CLI Stop: the scheduled wakeups that hold the session open (due within the hour). */
   pendingWakeups?: number
+  /** Claude CLI Stop: scheduled wakeups due later than that; they did not hold the turn open. */
+  laterWakeups?: number
+  /** Claude CLI Stop: when the first of `pendingWakeups` is scheduled to fire (epoch ms). */
+  nextWakeupAt?: number
   /** Claude CLI Stop with monitors pending: what each one watches. */
   monitors?: string[]
 }
@@ -147,6 +151,8 @@ interface WorktreeStatusState {
       pendingTasks?: number
       pendingMonitors?: number
       pendingWakeups?: number
+      laterWakeups?: number
+      nextWakeupAt?: number
       monitors?: string[]
     }
   ) => void
@@ -210,6 +216,8 @@ export const useWorktreeStatusStore = create<WorktreeStatusState>((set, get) => 
       pendingTasks?: number
       pendingMonitors?: number
       pendingWakeups?: number
+      laterWakeups?: number
+      nextWakeupAt?: number
       monitors?: string[]
     }
   ) => {

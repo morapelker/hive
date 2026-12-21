@@ -67,6 +67,7 @@ import { TicketLabelsSubmenu } from './TicketLabelsMenuItems'
 import { useTicketLabelSession } from './useTicketLabelSession'
 import { MoveToProjectModal } from './MoveToProjectModal'
 import { cn } from '@/lib/utils'
+import { describeAwaitingCompletion } from '@/lib/awaiting-completion'
 import { visibleTicketTitle } from '@/lib/ticket-key-display'
 import { isTicketLinkedToSidebarTarget } from '@/lib/sidebar-hover-highlight'
 import { useSidebarHoverStore } from '@/stores/useSidebarHoverStore'
@@ -965,6 +966,21 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
   // and the hourglass takes the progress bar's slot until the run resumes or
   // the real completion lands. A live run (busy/asking) always wins.
   const isAwaitingCompletion = ticket.column === 'in_progress' && ticket.awaiting_completion
+  // What it waits for, or why nothing says it finished: a scheduled wake-up has no badge on
+  // the card, so the hourglass says it.
+  const awaitingEntry = useWorktreeStatusStore(
+    useCallback(
+      (state) =>
+        isAwaitingCompletion && ticket.current_session_id
+          ? (state.sessionStatuses[ticket.current_session_id] ?? null)
+          : null,
+      [isAwaitingCompletion, ticket.current_session_id]
+    )
+  )
+  const awaitingNote = useMemo(
+    () => describeAwaitingCompletion(awaitingEntry),
+    [awaitingEntry]
+  )
 
   const rightAlignedSlot:
     | 'conflicts'
@@ -2860,13 +2876,21 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                       return (
                         <span
                           data-testid="ticket-awaiting-completion"
-                          title="Still waiting — the agent stopped without finishing (a subagent, workflow, monitor, or scheduled wake-up is pending)"
-                          className="ml-auto flex items-center text-amber-500"
+                          title={awaitingNote.title}
+                          className="ml-auto flex items-center gap-1 text-amber-500"
                         >
                           <Hourglass
                             className="h-3 w-3"
                             aria-label="Still waiting for the agent to finish"
                           />
+                          {awaitingNote.label && (
+                            <span
+                              data-testid="ticket-awaiting-wakeup-time"
+                              className="text-[11px] font-medium tabular-nums"
+                            >
+                              {awaitingNote.label}
+                            </span>
+                          )}
                         </span>
                       )
                     case 'reviewing':

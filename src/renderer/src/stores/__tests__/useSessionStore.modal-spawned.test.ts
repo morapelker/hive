@@ -379,7 +379,11 @@ describe('destroyCompletedSessionTerminal — modal-spawned release', () => {
       'paused (waiting completion)',
       { status: 'completed' as const, completion: 'waiting' as const }
     ],
-    ['done but with a wakeup pending', { status: 'unread' as const, pendingWakeups: 2 }]
+    ['done but with a wakeup pending', { status: 'unread' as const, pendingWakeups: 2 }],
+    [
+      'done but with a wakeup scheduled for later',
+      { status: 'completed' as const, completion: 'completed' as const, laterWakeups: 1 }
+    ]
   ])('keeps the process while the session is %s', async (_label, entry) => {
     await openModal()
     useWorktreeStatusStore.setState({

@@ -452,6 +452,7 @@ describe('ClaudeHookServer HTTP round-trip', () => {
           pendingTasks: 0,
           pendingMonitors: 0,
           pendingWakeups: 0,
+          laterWakeups: 0,
           ignoredShells: 0
         }
       }
@@ -1426,6 +1427,13 @@ describe('Stop completion classification (HTTP round-trip)', () => {
       .map(([, payload]) => payload as { status: string; metadata?: Record<string, unknown> })
   }
 
+  /** A cron schedule that fires that many minutes from now (local time), and when. */
+  function wakeupIn(minutes: number): { schedule: string; at: number } {
+    const at = Math.floor(Date.now() / 60_000) * 60_000 + minutes * 60_000
+    const date = new Date(at)
+    return { schedule: `${date.getMinutes()} ${date.getHours()} * * *`, at }
+  }
+
   it('stamps a main-agent Stop as waiting while a Monitor or scheduled wakeup is pending, and completed once nothing will wake the agent', async () => {
     const { port } = await getClaudeHookServer()
 
@@ -1466,17 +1474,25 @@ describe('Stop completion classification (HTTP round-trip)', () => {
     await vi.waitFor(() => expect(statusPublishes()).toHaveLength(3))
     expect(statusPublishes()[2].metadata).not.toHaveProperty('completion')
 
-    // A one-shot scheduled wakeup with nothing else in flight: still waiting.
+    // A one-shot scheduled wakeup that is due in a few minutes, with nothing else in
+    // flight: still waiting.
+    const soon = wakeupIn(5)
     await postHook(port, 'hive-session-1', 'stop', {
       hook_event_name: 'Stop',
       last_assistant_message: 'Will check back in a few minutes',
       background_tasks: [],
-      session_crons: [{ id: '0512d868', schedule: '4 15 * * *', recurring: false, prompt: 'say WOKE' }]
+      session_crons: [{ id: '0512d868', schedule: soon.schedule, recurring: false, prompt: 'say WOKE' }]
     })
     await vi.waitFor(() => expect(statusPublishes()).toHaveLength(4))
     expect(statusPublishes()[3]).toMatchObject({
       status: 'completed',
-      metadata: { completion: 'waiting', pendingTasks: 0, pendingWakeups: 1 }
+      metadata: {
+        completion: 'waiting',
+        pendingTasks: 0,
+        pendingWakeups: 1,
+        laterWakeups: 0,
+        nextWakeupAt: soon.at
+      }
     })
 
     // The cron fires as an ordinary prompt, then the agent finishes for real
@@ -1510,6 +1526,28 @@ describe('Stop completion classification (HTTP round-trip)', () => {
         ignoredShells: 1
       }
     })
+  })
+
+  it('stamps a main-agent Stop as completed when the only wakeup is scheduled for hours later', async () => {
+    const { port } = await getClaudeHookServer()
+
+    // The agent booked a check for tonight and went on talking to the person: this turn is
+    // over, and the ticket must reach review. The wakeup is reported, so that nothing stops
+    // the process it lives in.
+    await postHook(port, 'hive-session-later', 'stop', {
+      hook_event_name: 'Stop',
+      last_assistant_message: 'Say "start" and I will build it tonight.',
+      background_tasks: [],
+      session_crons: [
+        { id: 'c1', schedule: wakeupIn(180).schedule, recurring: false, prompt: 'check the hosts' }
+      ]
+    })
+    await vi.waitFor(() => expect(statusPublishes()).toHaveLength(1))
+    expect(statusPublishes()[0]).toMatchObject({
+      status: 'completed',
+      metadata: { completion: 'completed', pendingTasks: 0, pendingWakeups: 0, laterWakeups: 1 }
+    })
+    expect(statusPublishes()[0].metadata).not.toHaveProperty('nextWakeupAt')
   })
 
   it('stamps a legacy Stop (no arrays) as unknown and leaves StopFailure unclassified', async () => {

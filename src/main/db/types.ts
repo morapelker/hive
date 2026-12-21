@@ -612,8 +612,8 @@ export interface KanbanTicket {
   unread: boolean
   /**
    * Set on an in-progress ticket when its Claude CLI session stopped without
-   * a detected completion (its Stop reported pending background tasks or
-   * scheduled wakeups, or no Stop hook ended the turn at all). The ticket is
+   * a detected completion (its Stop reported pending background tasks or a
+   * scheduled wakeup due within the hour, or no Stop hook ended the turn at all). The ticket is
    * not moved to review — the agent is still expected to be woken again — and
    * its card shows an hourglass where the progress bar was. Cleared when the
    * run resumes or on any column change (a real completion moves it to review).
