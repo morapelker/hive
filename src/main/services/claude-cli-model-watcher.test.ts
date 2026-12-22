@@ -67,8 +67,8 @@ describe('mainChainAssistantModels', () => {
       userLine() +
       assistantLine('claude-fable-5-2') +
       userLine() +
-      assistantLine('claude-sonnet-5-5-20260929')
-    expect(mainChainAssistantModels(text)).toEqual(['claude-fable-5-2', 'claude-sonnet-5-5-20260929'])
+      assistantLine('claude-sonnet-5-6-20260929')
+    expect(mainChainAssistantModels(text)).toEqual(['claude-fable-5-2', 'claude-sonnet-5-6-20260929'])
   })
 
   it('ignores sidechain, synthetic and malformed lines', () => {
@@ -115,7 +115,7 @@ describe('handleClaudeCliModelChangeHook', () => {
     writeFileSync(transcriptPath, assistantLine('claude-fable-5-2'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
 
-    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-5-20250929'))
+    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
 
     expect(db.updateSession).toHaveBeenCalledWith(SESSION_ID, { model_id: 'sonnet' })
@@ -127,7 +127,7 @@ describe('handleClaudeCliModelChangeHook', () => {
         data: expect.objectContaining({
           modelId: 'sonnet',
           previousModelId: 'fable',
-          rawModel: 'claude-sonnet-5-5-20250929'
+          rawModel: 'claude-sonnet-5-6-20260929'
         })
       })
     )
@@ -142,7 +142,7 @@ describe('handleClaudeCliModelChangeHook', () => {
     // error — StopFailure is the only turn boundary that fires.
     appendFileSync(
       transcriptPath,
-      assistantLine('claude-sonnet-5-5-20250929') +
+      assistantLine('claude-sonnet-5-6-20260929') +
         assistantLine('<synthetic>', { isApiErrorMessage: true })
     )
     handleClaudeCliModelChangeHook(
@@ -171,7 +171,7 @@ describe('handleClaudeCliModelChangeHook', () => {
 
     appendFileSync(transcriptPath, assistantLine('claude-opus-4-8'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
-    // Stored as the distinct fallback id, not the selectable `opus` (Opus 5.5).
+    // Stored as the distinct fallback id, not the selectable `opus` (Opus 5.6).
     expect(db.updateSession).toHaveBeenCalledWith(SESSION_ID, { model_id: 'opus-4-8' })
     expect(publishDesktopBackendEvent).toHaveBeenCalledWith(
       'opencode:stream',
@@ -196,14 +196,14 @@ describe('handleClaudeCliModelChangeHook', () => {
     expect(db.updateSession).toHaveBeenCalledWith(SESSION_ID, { model_id: 'opus-4-8' })
   })
 
-  it('keeps a safety fallback distinct from a selectable Opus 5.5 line', () => {
-    // A real Opus 5.5 snapshot collapses to the selectable `opus`; only the
+  it('keeps a safety fallback distinct from a selectable Opus 5.6 line', () => {
+    // A real Opus 5.6 snapshot collapses to the selectable `opus`; only the
     // Opus 4.x fallback keeps its own non-selectable id.
     const db = makeDb(makeSession())
     writeFileSync(transcriptPath, assistantLine('claude-fable-5-2'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
 
-    appendFileSync(transcriptPath, assistantLine('claude-opus-5-5-20260101'))
+    appendFileSync(transcriptPath, assistantLine('claude-opus-5-6-20260101'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).toHaveBeenCalledWith(SESSION_ID, { model_id: 'opus' })
   })
@@ -263,14 +263,14 @@ describe('handleClaudeCliModelChangeHook', () => {
     const db = makeDb(makeSession({ model_id: 'opus', model_variant: 'max' }))
     writeFileSync(
       transcriptPath,
-      assistantLine('claude-fable-5-2') + assistantLine('claude-sonnet-5-5-20260929')
+      assistantLine('claude-fable-5-2') + assistantLine('claude-sonnet-5-6-20260929')
     )
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).not.toHaveBeenCalled()
 
     // The respawned CLI answers on opus: a live sonnet→opus transition whose
     // alias equals the row — still nothing to write.
-    appendFileSync(transcriptPath, assistantLine('claude-opus-5-5-20260101'))
+    appendFileSync(transcriptPath, assistantLine('claude-opus-5-6-20260101'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).not.toHaveBeenCalled()
   })
@@ -293,7 +293,7 @@ describe('handleClaudeCliModelChangeHook', () => {
 
     appendFileSync(
       transcriptPath,
-      assistantLine('claude-sonnet-5-5-20260929') + assistantLine('claude-fable-5-2')
+      assistantLine('claude-sonnet-5-6-20260929') + assistantLine('claude-fable-5-2')
     )
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).not.toHaveBeenCalled()
@@ -303,10 +303,10 @@ describe('handleClaudeCliModelChangeHook', () => {
     // DB says opus (pending user choice); a dated sonnet snapshot bump must
     // not count as a transition and revert it.
     const db = makeDb(makeSession({ model_id: 'opus' }))
-    writeFileSync(transcriptPath, assistantLine('claude-sonnet-5-5-20250929'))
+    writeFileSync(transcriptPath, assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
 
-    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-5-20260101'))
+    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-6-20261101'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).not.toHaveBeenCalled()
   })
@@ -331,7 +331,7 @@ describe('handleClaudeCliModelChangeHook', () => {
     writeFileSync(transcriptPath, assistantLine('claude-fable-5-2'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
 
-    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-5-20250929'))
+    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).toHaveBeenCalledWith(SESSION_ID, {
       model_id: 'sonnet',
@@ -350,7 +350,7 @@ describe('handleClaudeCliModelChangeHook', () => {
     writeFileSync(transcriptPath, assistantLine('claude-fable-5-2'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
 
-    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-5-20250929'))
+    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).toHaveBeenCalledWith(SESSION_ID, { model_id: 'sonnet' })
   })
@@ -360,7 +360,7 @@ describe('handleClaudeCliModelChangeHook', () => {
     writeFileSync(transcriptPath, assistantLine('claude-fable-5-2'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
 
-    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-5-20250929'))
+    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).not.toHaveBeenCalled()
   })
@@ -369,7 +369,7 @@ describe('handleClaudeCliModelChangeHook', () => {
     const sdkDb = makeDb(makeSession({ agent_sdk: 'claude-code' }))
     writeFileSync(transcriptPath, assistantLine('claude-fable-5-2'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db: sdkDb })
-    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-5-20250929'))
+    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db: sdkDb })
     expect(sdkDb.updateSession).not.toHaveBeenCalled()
 
@@ -382,7 +382,7 @@ describe('handleClaudeCliModelChangeHook', () => {
     const db = makeDb(makeSession())
     writeFileSync(
       transcriptPath,
-      assistantLine('claude-fable-5-2') + assistantLine('claude-sonnet-5-5-20260929')
+      assistantLine('claude-fable-5-2') + assistantLine('claude-sonnet-5-6-20260929')
     )
     handleClaudeCliModelChangeHook(
       SESSION_ID,
@@ -402,7 +402,7 @@ describe('handleClaudeCliModelChangeHook', () => {
       { hook_event_name: 'UserPromptSubmit', transcript_path: transcriptPath },
       { db }
     )
-    appendFileSync(transcriptPath, assistantLine('claude-opus-5-5-20260101'))
+    appendFileSync(transcriptPath, assistantLine('claude-opus-5-6-20260101'))
     handleClaudeCliModelChangeHook(
       SESSION_ID,
       { hook_event_name: 'UserPromptSubmit', transcript_path: transcriptPath },
@@ -416,7 +416,7 @@ describe('handleClaudeCliModelChangeHook', () => {
     writeFileSync(transcriptPath, assistantLine('claude-fable-5-2'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
 
-    const switchLine = assistantLine('claude-sonnet-5-5-20250929')
+    const switchLine = assistantLine('claude-sonnet-5-6-20260929')
     const splitAt = Math.floor(switchLine.length / 2)
     appendFileSync(transcriptPath, switchLine.slice(0, splitAt))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
@@ -435,7 +435,7 @@ describe('handleClaudeCliModelChangeHook', () => {
     // /clear → new session file, running on sonnet from its first turn: no
     // in-transcript switch, so nothing to apply.
     const newPath = path.join(dir, 'session-2.jsonl')
-    writeFileSync(newPath, assistantLine('claude-sonnet-5-5-20250929'))
+    writeFileSync(newPath, assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(
       SESSION_ID,
       { hook_event_name: 'Stop', transcript_path: newPath },
@@ -452,11 +452,11 @@ describe('handleClaudeCliModelChangeHook', () => {
     )
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
 
-    writeFileSync(transcriptPath, assistantLine('claude-sonnet-5-5-20250929'))
+    writeFileSync(transcriptPath, assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).not.toHaveBeenCalled()
 
-    appendFileSync(transcriptPath, assistantLine('claude-opus-5-5-20260101'))
+    appendFileSync(transcriptPath, assistantLine('claude-opus-5-6-20260101'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).toHaveBeenCalledWith(SESSION_ID, { model_id: 'opus' })
   })
@@ -470,7 +470,7 @@ describe('handleClaudeCliModelChangeHook', () => {
 
     // The whole file (including this appended switch) is backlog for the
     // fresh tracker — consumed silently, never replayed.
-    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-5-20250929'))
+    appendFileSync(transcriptPath, assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).not.toHaveBeenCalled()
 
@@ -484,13 +484,13 @@ describe('handleClaudeCliModelChangeHook', () => {
     const db = makeDb(makeSession())
     // >512KB of non-assistant noise, then the backlog's final model (sonnet).
     const noise = `${JSON.stringify({ type: 'user', message: { content: 'x'.repeat(4000) } })}\n`
-    writeFileSync(transcriptPath, noise.repeat(140) + assistantLine('claude-sonnet-5-5-20250929'))
+    writeFileSync(transcriptPath, noise.repeat(140) + assistantLine('claude-sonnet-5-6-20260929'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).not.toHaveBeenCalled()
 
     // The tail-read baseline must have seeded sonnet: a live opus line is a
     // sonnet→opus transition, and opus ≠ the row's fable.
-    appendFileSync(transcriptPath, assistantLine('claude-opus-5-5-20260101'))
+    appendFileSync(transcriptPath, assistantLine('claude-opus-5-6-20260101'))
     handleClaudeCliModelChangeHook(SESSION_ID, stopHook(), { db })
     expect(db.updateSession).toHaveBeenCalledWith(SESSION_ID, { model_id: 'opus' })
   })

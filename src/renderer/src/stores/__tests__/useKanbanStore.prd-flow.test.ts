@@ -71,6 +71,7 @@ function makeFlow(overrides: Partial<PrdFlow> = {}): PrdFlow {
     prompt: 'A mode for writing code.',
     research: true,
     clarify: true,
+    tasksSuffix: '',
     launch: { sdk: 'claude-code', model: null, codexFastMode: false },
     checkout: { kind: 'worktree', worktreeId: 'wt-main' },
     cwd: '/code/shop',

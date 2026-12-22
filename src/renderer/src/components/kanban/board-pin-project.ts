@@ -6,8 +6,9 @@
  * Pinned Board, the board of a connection that was not saved as a project, and a board whose
  * project is not in the list have none. Databases have no board at all.
  *
- * The same boards, and no others, show their project's name in the middle of the top row
- * (SyncStatusBar): it is this project's name.
+ * The same boards show their project's name in the middle of the top row (BoardTopRow): it is
+ * this project's name. The Pinned Board has a name there too, of another kind: the project the
+ * right sidebar is showing (board-sidebar-project).
  */
 import { useShallow } from 'zustand/react/shallow'
 import type { PinnableProject } from '@/lib/project-pin'

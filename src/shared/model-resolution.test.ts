@@ -9,7 +9,7 @@ describe('model-resolution: codex-cli', () => {
   })
 
   it('inherits the codex model selection until codex-cli has its own', () => {
-    const codexPick = { providerID: 'codex', modelID: 'gpt-6-astra', variant: 'high' }
+    const codexPick = { providerID: 'codex', modelID: 'gpt-6.3-astra', variant: 'high' }
     expect(
       resolveModelForSdk('codex-cli', { selectedModelByProvider: { codex: codexPick } })
     ).toEqual(codexPick)

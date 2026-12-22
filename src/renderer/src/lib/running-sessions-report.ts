@@ -6,8 +6,7 @@
 // Sent once at start (an empty set says "nothing is running"), on every change of the set, and
 // again whenever the socket reopens: the backend keeps a report only for as long as the socket
 // that sent it is open.
-import type { HiveClient } from '@/api/hive-client'
-import { getRendererRpcClient } from '@/api/rpc-client'
+import { onRpcOpen } from '@/api/rpc-open'
 import { settingsApi } from '@/api/settings-api'
 import { lastSendMode } from '@/lib/message-send-times'
 import { useWorktreeStatusStore, type SessionStatusEntry } from '@/stores/useWorktreeStatusStore'
@@ -38,17 +37,6 @@ export function runningSessionIdsOf(
   }
   ids.sort()
   return ids.slice(0, RUNNING_SESSIONS_REPORT_MAX)
-}
-
-/** A listener for every (re)connect of the RPC socket; a no-op while there is no client. */
-const onRpcOpen = (listener: () => void): (() => void) => {
-  try {
-    const client = getRendererRpcClient() as Partial<Pick<HiveClient, 'onOpen'>>
-    if (typeof client.onOpen === 'function') return client.onOpen(listener)
-  } catch {
-    // No RPC client yet (tests).
-  }
-  return () => {}
 }
 
 let stopReport: (() => void) | null = null

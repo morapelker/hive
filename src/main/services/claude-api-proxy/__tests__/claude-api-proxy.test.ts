@@ -389,7 +389,7 @@ describe('startClaudeApiProxy', () => {
       if (!result.started) return
 
       const body = JSON.stringify({
-        model: 'claude-opus-5-5',
+        model: 'claude-opus-5-6',
         messages: [{ role: 'user', content: 'hi' }],
         metadata: {
           user_id: JSON.stringify({ device_id: 'd', account_uuid: uuid, session_id: 's' })

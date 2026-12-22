@@ -66,7 +66,8 @@ function showInSidebar(project: SwitcherTarget): void {
  * sidebar's Recent section opens it (`openProjectOnBase`): a git project on its "(no-worktree)"
  * worktree, a connection project on its base instance. One difference from that row: the
  * Pinned Board is always left, so the user ends up looking at the project (Cmd+P brings the
- * board back), and so is a connection that holds the main pane.
+ * board back), and so is a connection that holds the main pane. A ticket that is open is closed
+ * for the same reason: the switcher opens over it, and it would stay over the project.
  *
  * The sidebar follows the project: it is expanded when it was collapsed (never collapsed), it
  * moves to the top of "All projects", it leads the Recent section (a pinned project stays in
@@ -79,6 +80,7 @@ function showInSidebar(project: SwitcherTarget): void {
 export function openSwitcherProject(project: SwitcherTarget): void {
   if (project.kind === 'data') {
     const open = (): void => {
+      useKanbanStore.getState().setSelectedTicketId(null)
       useDataProjectStore.getState().select(project.id)
       showInSidebar(project)
     }
@@ -97,6 +99,7 @@ export function openSwitcherProject(project: SwitcherTarget): void {
       kind: project.kind === 'connection' ? 'connection' : 'git'
     })
     useKanbanStore.getState().closePinnedBoard()
+    useKanbanStore.getState().setSelectedTicketId(null)
     const projects = useProjectStore.getState()
     if (!projects.expandedProjectIds.has(project.id)) projects.toggleProjectExpanded(project.id)
     showInSidebar(project)

@@ -833,6 +833,17 @@ export interface RunBoardCardState {
   sourceKind: DocumentRunSourceKind
   phase: RunBoardCardPhase
   merged: number
+  /**
+   * Left out on purpose: skipped by the user, or cancelled with the run. The same count as the
+   * dashboard's bar (`summarizeItems`).
+   */
+  skipped: number
+  /** Their keys, in document order: the card names them beside the count. */
+  skippedKeys: string[]
+  /** Merged or skipped: the tickets the run is done with. The card's headline count, of `total`. */
+  processed: number
+  /** Not started: waiting for a dependency to merge, or for a free slot. */
+  pending: number
   total: number
   /** Agent sessions at work right now; checking, merging and verifying are not counted. */
   running: number
@@ -906,6 +917,10 @@ export function runBoardCardState(
       : null
   const moved = column === 'merged' || column === 'done'
   const notMerged = summary.total - summary.merged
+  const skippedKeys = items
+    .filter((item) => item.selected && (item.status === 'skipped' || item.status === 'cancelled'))
+    .sort((a, b) => a.position - b.position)
+    .map((item) => item.key)
   const labels: Record<RunBoardCardPhase, string> = {
     extracting: 'Extracting tickets…',
     ready: 'Ready to launch',
@@ -928,6 +943,10 @@ export function runBoardCardState(
     sourceKind: isTicketRun(run) ? 'tickets' : 'document',
     phase,
     merged: summary.merged,
+    skipped: summary.skipped,
+    skippedKeys,
+    processed: summary.merged + summary.skipped,
+    pending: summary.pending,
     total: summary.total,
     running,
     waiting,

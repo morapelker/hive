@@ -266,6 +266,9 @@ import {
   setDesktopBackendOpenCodeSteerHandler,
   setDesktopBackendOpenCodeUndoHandler,
   APP_STARTED_AT,
+  BACKEND_RESTART_PAUSE_MAX_MS,
+  BACKEND_RESTART_PAUSE_MS,
+  backendRestartPauseMs,
   startDesktopBackend,
   waitForBackendReady
 } from './backend-manager'
@@ -428,8 +431,7 @@ describe('desktop backend manager', () => {
         entryPath: '/app/server.js',
         cwd: '/app',
         baseDir: mkdtempSync(join(tmpdir(), 'hive-backend-manager-')),
-        port: 0,
-        restartLimit: 1
+        port: 0
       },
       {
         spawnProcess,
@@ -4791,8 +4793,7 @@ describe('desktop backend manager watchdog', () => {
 
   const startWithChildren = async (
     children: FakeChildProcess[],
-    fetchImpl: ReturnType<typeof vi.fn>,
-    options: { restartLimit?: number } = {}
+    fetchImpl: ReturnType<typeof vi.fn>
   ): Promise<{
     backend: Awaited<ReturnType<typeof startDesktopBackend>>
     logger: ReturnType<typeof makeLogger>
@@ -4807,8 +4808,7 @@ describe('desktop backend manager watchdog', () => {
         entryPath: '/app/server.js',
         cwd: '/app',
         baseDir: mkdtempSync(join(tmpdir(), 'hive-backend-manager-')),
-        port: 0,
-        ...options
+        port: 0
       },
       { spawnProcess, fetch: fetchImpl as unknown as typeof fetch, logger }
     )
@@ -4908,7 +4908,7 @@ describe('desktop backend manager watchdog', () => {
     const first = new FakeChildProcess()
     const second = new FakeChildProcess()
     const fetchImpl = vi.fn(async () => readyResponse())
-    const { backend } = await startWithChildren([first, second], fetchImpl, { restartLimit: 1 })
+    const { backend } = await startWithChildren([first, second], fetchImpl)
 
     first.emit('exit', 1, null)
     await vi.advanceTimersByTimeAsync(500)
@@ -4929,37 +4929,39 @@ describe('desktop backend manager watchdog', () => {
     expect(fetchImpl.mock.calls.length).toBe(callsBefore + 1)
   })
 
-  it('resets the restart budget once a child has stayed up for the stable period', async () => {
-    const children = [new FakeChildProcess(), new FakeChildProcess(), new FakeChildProcess()]
+  it('starts the pause before a restart over once a child has stayed up for the stable period', async () => {
+    const children = Array.from({ length: 5 }, () => new FakeChildProcess())
     const fetchImpl = vi.fn(async () => readyResponse())
-    const { backend, logger, spawnProcess } = await startWithChildren(children, fetchImpl, {
-      restartLimit: 1
-    })
+    const { backend, logger, spawnProcess } = await startWithChildren(children, fetchImpl)
 
     children[0].emit('exit', 1, null)
     await vi.advanceTimersByTimeAsync(500)
     expect(spawnProcess).toHaveBeenCalledTimes(2)
-    expect(backend.getChild()).toBe(children[1])
-
-    await vi.advanceTimersByTimeAsync(STABLE_PERIOD_MS)
-    expect(logger.info).toHaveBeenCalledWith('Desktop backend stable, restart budget reset', {
-      restartCount: 1
-    })
-
-    // Without the reset this second crash would have hit the limit of 1.
     children[1].emit('exit', 1, null)
-    await vi.advanceTimersByTimeAsync(500)
+    // The second exit in a row waits twice as long.
+    await vi.advanceTimersByTimeAsync(999)
+    expect(spawnProcess).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
     expect(spawnProcess).toHaveBeenCalledTimes(3)
     expect(backend.getChild()).toBe(children[2])
+
+    await vi.advanceTimersByTimeAsync(STABLE_PERIOD_MS)
+    expect(logger.info).toHaveBeenCalledWith('Desktop backend stable, restart pause reset', {
+      restartCount: 2
+    })
+
+    // Without the reset this third exit would have waited two seconds.
+    children[2].emit('exit', 1, null)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(spawnProcess).toHaveBeenCalledTimes(4)
+    expect(backend.getChild()).toBe(children[3])
     expect(logger.error).not.toHaveBeenCalled()
   })
 
-  it('keeps the restart limit for a child that crashes before the stable period', async () => {
+  it('restarts a child that crashes before the stable period, after a longer pause', async () => {
     const children = [new FakeChildProcess(), new FakeChildProcess(), new FakeChildProcess()]
     const fetchImpl = vi.fn(async () => readyResponse())
-    const { backend, logger, spawnProcess } = await startWithChildren(children, fetchImpl, {
-      restartLimit: 1
-    })
+    const { backend, logger, spawnProcess } = await startWithChildren(children, fetchImpl)
 
     children[0].emit('exit', 1, null)
     await vi.advanceTimersByTimeAsync(500)
@@ -4967,18 +4969,283 @@ describe('desktop backend manager watchdog', () => {
 
     await vi.advanceTimersByTimeAsync(STABLE_PERIOD_MS - 1_000)
     children[1].emit('exit', 1, null)
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(spawnProcess).toHaveBeenCalledTimes(2)
     expect(backend.getChild()).toBeNull()
-    expect(logger.error).toHaveBeenCalledWith('Desktop backend restart limit reached', undefined, {
-      restartCount: 1
-    })
+    await vi.advanceTimersByTimeAsync(999)
+    expect(spawnProcess).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(spawnProcess).toHaveBeenCalledTimes(3)
+    expect(backend.getChild()).toBe(children[2])
+    expect(logger.error).not.toHaveBeenCalled()
 
-    // The dead child's stable timer was cleared with it: no reset arrives later.
-    await vi.advanceTimersByTimeAsync(STABLE_PERIOD_MS)
+    // The dead child's stable timer was cleared with it: no reset arrives from it later.
+    await vi.advanceTimersByTimeAsync(1_000)
     expect(logger.info).not.toHaveBeenCalledWith(
-      'Desktop backend stable, restart budget reset',
+      'Desktop backend stable, restart pause reset',
       expect.anything()
     )
   })
+})
+
+describe('the backend process is always restarted', () => {
+  const START = Date.parse('2026-12-01T08:00:00.000Z')
+  const MINUTE = 60_000
+  const readyResponse = (): Response => new Response('{}', { status: 200 })
+
+  interface Started {
+    backend: Awaited<ReturnType<typeof startDesktopBackend>>
+    logger: ReturnType<typeof makeLogger>
+    spawnProcess: ReturnType<typeof vi.fn>
+    /** Every process the app started, in order: the first, then each replacement. */
+    children: FakeChildProcess[]
+    /** The process that runs at this moment exits by itself. */
+    exit(code?: number | null, signal?: NodeJS.Signals | null): void
+  }
+
+  const start = async (
+    spawn: (index: number) => FakeChildProcess = () => new FakeChildProcess()
+  ): Promise<Started> => {
+    const children: FakeChildProcess[] = []
+    const spawnProcess = vi.fn(() => {
+      const child = spawn(children.length)
+      children.push(child)
+      return child as never
+    })
+    const logger = makeLogger()
+    const backend = await startDesktopBackend(
+      {
+        executablePath: '/electron',
+        entryPath: '/app/server.js',
+        cwd: '/app',
+        baseDir: mkdtempSync(join(tmpdir(), 'hive-backend-manager-')),
+        port: 0
+      },
+      {
+        spawnProcess,
+        fetch: vi.fn(async () => readyResponse()) as unknown as typeof fetch,
+        logger
+      }
+    )
+    return {
+      backend,
+      logger,
+      spawnProcess,
+      children,
+      exit: (code = 1, signal = null) => {
+        const child = backend.getChild()
+        if (!child) throw new Error('no backend process runs at this moment')
+        child.emit('exit', code, signal)
+      }
+    }
+  }
+
+  const restartLines = (logger: ReturnType<typeof makeLogger>): Record<string, unknown>[] =>
+    logger.warn.mock.calls
+      .filter(([message]) => message === 'Starting the desktop backend again')
+      .map(([, data]) => data as Record<string, unknown>)
+
+  beforeEach(() => {
+    // setImmediate stays real, as for the watchdog above.
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+    })
+    vi.setSystemTime(START)
+  })
+
+  afterEach(async () => {
+    await __resetDesktopBackendForTests()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('pauses half a second before the first restart, and twice as long each time, up to thirty seconds', () => {
+    expect(BACKEND_RESTART_PAUSE_MS).toBe(500)
+    expect(BACKEND_RESTART_PAUSE_MAX_MS).toBe(30_000)
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(backendRestartPauseMs)).toEqual([
+      500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000
+    ])
+    // However long the row: no pause is longer, and none overflows.
+    expect(backendRestartPauseMs(5_000)).toBe(30_000)
+  })
+
+  it('starts the process again after its third exit and after its tenth, with a growing pause', async () => {
+    const h = await start()
+    const pauses = [500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000]
+
+    for (const [index, pauseMs] of pauses.entries()) {
+      const exits = index + 1
+      h.exit(1, null)
+      expect(h.backend.getChild()).toBeNull()
+      // Not a moment before its pause has passed.
+      await vi.advanceTimersByTimeAsync(pauseMs - 1)
+      expect(h.spawnProcess).toHaveBeenCalledTimes(exits)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.spawnProcess).toHaveBeenCalledTimes(exits + 1)
+      expect(h.backend.getChild()).toBe(h.children[exits])
+    }
+
+    // Ten exits, ten restarts: the third and the tenth among them.
+    expect(h.children).toHaveLength(11)
+    expect(restartLines(h.logger).map((line) => line.pauseMs)).toEqual(pauses)
+    expect(restartLines(h.logger).map((line) => line.attempt)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    expect(h.logger.error).not.toHaveBeenCalled()
+  })
+
+  it('logs each restart with how the process ended', async () => {
+    const h = await start()
+    h.exit(1, null)
+    await vi.advanceTimersByTimeAsync(500)
+    h.exit(null, 'SIGKILL')
+
+    expect(h.logger.warn).toHaveBeenCalledWith('Desktop backend exited unexpectedly', {
+      code: null,
+      signal: 'SIGKILL'
+    })
+    expect(restartLines(h.logger)).toEqual([
+      {
+        code: 1,
+        signal: null,
+        attempt: 1,
+        pauseMs: 500
+      },
+      {
+        code: null,
+        signal: 'SIGKILL',
+        attempt: 2,
+        pauseMs: 1_000
+      }
+    ])
+  })
+
+  it('restarts a process that ended with exit code 0 by itself: only a stop of the app is no exit to restart after', async () => {
+    const h = await start()
+
+    h.exit(0, null)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(h.backend.getChild()).toBe(h.children[1])
+    expect(restartLines(h.logger).length).toBe(1)
+
+    await h.backend.stop()
+    expect(h.children[1].kill).toHaveBeenCalledWith('SIGTERM')
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(h.spawnProcess).toHaveBeenCalledTimes(2)
+    expect(restartLines(h.logger).length).toBe(1)
+  })
+
+  it('starts nothing after the app stopped its backend during the pause before a restart', async () => {
+    const h = await start()
+
+    h.exit(1, null)
+    await vi.advanceTimersByTimeAsync(499)
+    await h.backend.stop()
+    await vi.advanceTimersByTimeAsync(MINUTE)
+
+    expect(h.spawnProcess).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes a process that could not be started for one that exited, and tries again', async () => {
+    // The first replacement cannot be started: Node says 'error' for it and no 'exit'.
+    const h = await start()
+
+    h.exit(1, null)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(h.backend.getChild()).toBe(h.children[1])
+    h.children[1].emit('error', new Error('spawn EAGAIN'))
+
+    expect(h.backend.getChild()).toBeNull()
+    expect(h.logger.error).toHaveBeenCalledWith(
+      'Desktop backend could not be started',
+      expect.objectContaining({ message: 'spawn EAGAIN' })
+    )
+    expect(restartLines(h.logger)[1]).toMatchObject({
+      code: null,
+      signal: null,
+      error: 'spawn EAGAIN',
+      attempt: 2,
+      pauseMs: 1_000
+    })
+    // An 'exit' that follows the 'error' all the same is the same end, counted once.
+    h.children[1].emit('exit', -2, null)
+    expect(restartLines(h.logger).length).toBe(2)
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(h.spawnProcess).toHaveBeenCalledTimes(3)
+    expect(h.backend.getChild()).toBe(h.children[2])
+  })
+
+  it('tries again after the next pause when starting the process throws', async () => {
+    let failNext = false
+    const h = await start(() => {
+      if (failNext) {
+        failNext = false
+        throw new Error('spawn EMFILE')
+      }
+      return new FakeChildProcess()
+    })
+
+    failNext = true
+    h.exit(1, null)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(h.backend.getChild()).toBeNull()
+    expect(h.logger.error).toHaveBeenCalledWith(
+      'Desktop backend could not be started',
+      expect.objectContaining({ message: 'spawn EMFILE' })
+    )
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(h.spawnProcess).toHaveBeenCalledTimes(3)
+    // The attempt that threw started no process: the next one is the second process.
+    expect(h.backend.getChild()).toBe(h.children[1])
+    expect(restartLines(h.logger).length).toBe(2)
+  })
+
+  it('leaves a process that reports an error and still runs alone', async () => {
+    const h = await start((index) => {
+      const child = new FakeChildProcess()
+      ;(child as unknown as { pid: number }).pid = 4_000 + index
+      return child
+    })
+
+    h.children[0].emit('error', new Error('kill EPERM'))
+
+    expect(h.backend.getChild()).toBe(h.children[0])
+    expect(h.logger.warn).toHaveBeenCalledWith('Desktop backend process error', {
+      error: 'kill EPERM'
+    })
+    expect(restartLines(h.logger).length).toBe(0)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(h.spawnProcess).toHaveBeenCalledTimes(1)
+  })
+
+  it('restarts nothing when the first process ends before the app has its backend: the start fails as before', async () => {
+    const child = new FakeChildProcess()
+    const spawnProcess = vi.fn(() => child as never)
+    const logger = makeLogger()
+    const starting = startDesktopBackend(
+      {
+        executablePath: '/electron',
+        entryPath: '/app/server.js',
+        cwd: '/app',
+        baseDir: mkdtempSync(join(tmpdir(), 'hive-backend-manager-')),
+        port: 0,
+        readinessTimeoutMs: 1_000,
+        readinessIntervalMs: 100
+      },
+      {
+        spawnProcess,
+        fetch: vi.fn(async () => {
+          throw new Error('ECONNREFUSED')
+        }) as unknown as typeof fetch,
+        logger
+      }
+    )
+    const failed = expect(starting).rejects.toThrow()
+
+    child.emit('exit', 1, null)
+    await vi.advanceTimersByTimeAsync(5_000)
+
+    await failed
+    expect(spawnProcess).toHaveBeenCalledTimes(1)
+    expect(restartLines(logger)).toEqual([])
+  })
+
 })

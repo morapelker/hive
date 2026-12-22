@@ -6,7 +6,9 @@ import {
   getModelCatalogCacheVersion,
   subscribeModelCatalogCache
 } from '@/lib/handoffSelection'
-import { findModelInfo, getModelDisplayName, isUltraVariant } from '@/lib/parseProviders'
+import { findModelInfo, getModelDisplayName } from '@/lib/parseProviders'
+import { effortBorderClass, resolveDefaultEffort } from '@/lib/effort-border'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
   claudeCliFallbackModelName,
   isClaudeCliFallbackModelId
@@ -35,7 +37,9 @@ export function resolveModelDisplayName(providerId: string | null, modelId: stri
 }
 
 interface TicketModelBadgeProps {
-  ticket: Pick<KanbanTicket, 'model_provider_id' | 'model_id' | 'model_variant'>
+  /** `mode` picks which mode's default model the effort is compared with (build when absent). */
+  ticket: Pick<KanbanTicket, 'model_provider_id' | 'model_id' | 'model_variant'> &
+    Partial<Pick<KanbanTicket, 'mode'>>
   className?: string
 }
 
@@ -46,6 +50,10 @@ export function TicketModelBadge({
   // Re-render when a model catalog lands so badges mounted before the launch
   // preload finishes swap their raw slug for the pretty name.
   useSyncExternalStore(subscribeModelCatalogCache, getModelCatalogCacheVersion)
+  const effortBorderDisplay = useSettingsStore((s) => s.effortBorderDisplay)
+  // A launch at the default model's effort (for the ticket's mode) is the usual case and keeps
+  // the plain border.
+  const defaultEffort = useSettingsStore((s) => resolveDefaultEffort(s, ticket.mode))
 
   const { model_provider_id: providerId, model_id: modelId, model_variant: variant } = ticket
   if (!modelId) return null
@@ -64,7 +72,7 @@ export function TicketModelBadge({
       className={cn(
         ticketPillClass,
         'font-mono text-[9px]',
-        isUltraVariant(variant) && 'border-2 border-violet-500',
+        effortBorderClass(variant, effortBorderDisplay, defaultEffort),
         className
       )}
     >

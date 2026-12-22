@@ -82,7 +82,7 @@ describe('classifyApiErrorForRecovery', () => {
       classifyApiErrorForRecovery({
         sessionId: 's',
         error: 'unknown',
-        lastAssistantMessage: "API Error: Opus 5.5's safeguards flagged this session"
+        lastAssistantMessage: "API Error: Opus 5.6's safeguards flagged this session"
       })
     ).toBe('permanent')
   })

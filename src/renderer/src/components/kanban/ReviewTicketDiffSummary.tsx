@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { cn } from '@/lib/utils'
 
 export interface ReviewTicketDiffFile {
   relativePath: string
@@ -23,9 +24,17 @@ export function ReviewTicketDiffSummary({
 }: ReviewTicketDiffSummaryProps): JSX.Element | null {
   if (!baseBranch && !loading && !error) return null
 
+  // In a pane too short for everything, only the list of files gives way (it scrolls), and
+  // only down to a couple of rows: the heading and a one-line state keep their height, and
+  // the pane scrolls instead of the box collapsing under its own text.
+  const hasFileList = !loading && !error && files.length > 0
+
   return (
     <section
-      className="rounded-md border border-border/60 bg-muted/20 p-3 space-y-2 min-h-0 flex flex-col"
+      className={cn(
+        'rounded-md border border-border/60 bg-muted/20 p-3 space-y-2 flex flex-col',
+        hasFileList ? 'min-h-28' : 'shrink-0'
+      )}
       data-testid="review-diff-summary"
     >
       <div className="flex items-center justify-between gap-2">

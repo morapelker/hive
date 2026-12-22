@@ -45,6 +45,13 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** How the server refuses a second sign-in (login-service: "A login is already in progress"). */
+const SIGN_IN_SLOT_TAKEN = /already in progress/i
+
+/** Said instead of that refusal when the sign-in that holds the slot is not this window's. */
+const ANOTHER_SIGN_IN_RUNNING_MESSAGE =
+  'Another sign-in is running. Try again when it has finished.'
+
 export const useLoginStore = create<LoginState_>()((set, get) => ({
   activeLogin: null,
 
@@ -65,7 +72,15 @@ export const useLoginStore = create<LoginState_>()((set, get) => ({
       })
       schedulePoll(loginId, provider, get, set)
     } catch (err) {
-      toast.error(errorMessage(err))
+      const message = errorMessage(err)
+      // The server has one sign-in slot for the whole app. When it is taken and this window
+      // started no sign-in, the one that holds it is the queue's ("Refresh sign-ins") or
+      // another window's, and the server's own words would point at nothing the person can see.
+      toast.error(
+        SIGN_IN_SLOT_TAKEN.test(message) && get().activeLogin === null
+          ? ANOTHER_SIGN_IN_RUNNING_MESSAGE
+          : message
+      )
     }
   },
 

@@ -37,6 +37,8 @@
 // rules route elsewhere (catalog SELECTs → readers) fails with 9006 "connection is locked to
 // hostgroup". The control connection sends such SETs only as optional tuning: on the first 9006
 // it is reopened without them, for the rest of this driver's life.
+// ProxySQL also answers KILL itself, and takes its own id of the client session (the handshake's
+// thread id), not the backend's CONNECTION_ID(): see killIdOf.
 
 import net from 'node:net'
 import { readFile } from 'node:fs/promises'
@@ -443,7 +445,10 @@ class MysqlDriver implements DataDriver {
   private readonly input: DriverConnectInput
   private session: Connection | null = null
   private sessionDead = true
+  /** The session's thread id on the server, as the process list shows it. */
   private sessionThreadId = 0
+  /** What KILL QUERY takes to stop the session's statement (see killIdOf). */
+  private sessionKillId = 0
   private control: Connection | null = null
   private controlPromise: Promise<Connection> | null = null
   private controlThreadId = 0
@@ -702,7 +707,9 @@ class MysqlDriver implements DataDriver {
     opened = conn
     this.session = conn
     this.sessionDead = false
-    this.sessionThreadId = conn.threadId ?? 0
+    const handshakeId = conn.threadId ?? 0
+    this.sessionThreadId = handshakeId
+    this.sessionKillId = handshakeId
     this.inTx = false
     this.tablesLocked = false
     this.readOnlyToReset = null
@@ -720,6 +727,7 @@ class MysqlDriver implements DataDriver {
       this.majorVersion = Number(this.serverVersion.split('.')[0]) || 0
       this.currentDb = info?.db ?? undefined
       if (info?.id) this.sessionThreadId = Number(info.id)
+      this.sessionKillId = await this.killIdOf(conn, handshakeId, this.sessionThreadId)
       await this.readSqlMode()
       await this.applyTimeZone(conn, !noBackslashEscapes(this.sessionSqlMode))
       this.everConnected = true
@@ -735,6 +743,22 @@ class MysqlDriver implements DataDriver {
       this.sessionDead = true
       throw this.mapConnectError(error)
     }
+  }
+
+  /**
+   * The id KILL QUERY takes for a session. Connected directly, the handshake's thread id and
+   * CONNECTION_ID() are one number. Through a proxy they differ: CONNECTION_ID() is the thread
+   * of whichever backend connection ran that SELECT. ProxySQL does not forward a KILL: it looks
+   * the id up among its own client sessions (the id of its handshake) and answers OK whether or
+   * not it found one, so a KILL of the backend's id stops nothing, or the statement of another
+   * session of this user that happens to have that id. ProxySQL shows itself by answering the
+   * bare `SELECT CONNECTION_ID()` with its own id. Any other proxy is taken to forward both
+   * that SELECT and the KILL to the server, which knows the backend's id.
+   */
+  private async killIdOf(conn: Connection, handshakeId: number, serverId: number): Promise<number> {
+    if (!handshakeId || !serverId || handshakeId === serverId) return serverId || handshakeId
+    const [row] = await this.query<Row>(conn, 'SELECT CONNECTION_ID()').catch(() => [])
+    return row && Number(Object.values(row)[0]) === handshakeId ? handshakeId : serverId
   }
 
   /**
@@ -965,7 +989,7 @@ class MysqlDriver implements DataDriver {
   async execute(statement: string, options: DriverExecuteOptions): Promise<DriverStatementResult> {
     await this.ensureLive()
     const running: RunningStatement = {
-      threadId: this.sessionThreadId,
+      threadId: this.sessionKillId,
       cancelRequested: false,
       kills: []
     }

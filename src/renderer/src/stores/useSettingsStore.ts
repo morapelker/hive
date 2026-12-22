@@ -8,6 +8,7 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 import {
   APP_SETTINGS_DB_KEY,
   DEFAULT_AUTO_SIGN_IN_SETTINGS,
+  DEFAULT_REFRESH_SIGN_INS_THRESHOLD_HOURS,
   DEFAULT_HIVE_ENTERPRISE_SERVER_URL,
   sanitizeAutoSignInSettings
 } from '@shared/types/settings'
@@ -33,9 +34,12 @@ import { petApi } from '@/api/pet-api'
 import { telegramApi } from '@/api/telegram-api'
 import { settingsApi } from '@/api/settings-api'
 import type { CustomProjectCommand } from '@/lib/custom-commands'
+import type { FollowupShortcut } from '@/lib/followup-shortcuts'
 import { validateCustomCommand } from '@/lib/custom-commands'
 import { toast } from '@/lib/toast'
 import type { NotificationSoundChoice } from '@/lib/notification-sounds'
+import { DEFAULT_EFFORT_BORDER_DISPLAY } from '@/lib/effort-border'
+import { DEFAULT_PULLED_CHANGES_DISPLAY } from '@/lib/pulled-changes'
 
 // ==========================================
 // Types
@@ -67,6 +71,16 @@ export type AutoPinMode = 'off' | 'root-branch' | 'current-branch'
 
 /** When the Jira-like ticket key is shown. */
 export type TicketKeyDisplay = 'always' | 'orchestrator' | 'never'
+
+/** Which effort levels colour the border of a ticket's model badge (the default model's
+ * effort never does). */
+export type EffortBorderDisplay = 'none' | 'ultracode' | 'all'
+
+/**
+ * What the Changes panel shows of the files a pull brought in: nothing (the toast is all),
+ * the list for ten seconds and then one line of totals, or the list until it is dismissed.
+ */
+export type PulledChangesDisplay = 'off' | 'auto-hide' | 'keep'
 export const AUTO_PIN_MODES: readonly AutoPinMode[] = ['off', 'root-branch', 'current-branch']
 export function isAutoPinMode(value: unknown): value is AutoPinMode {
   return (AUTO_PIN_MODES as readonly unknown[]).includes(value)
@@ -147,6 +161,14 @@ export interface AppSettings {
    * setting, which is about a single new worktree.
    */
   pullBeforeConnection: boolean
+  /**
+   * The "Remember my choice" of the pull-setup dialog: when a pull is refused because the
+   * repository has no pull strategy, run `git config pull.rebase false` there and pull again
+   * without asking. Off: the dialog asks each time.
+   */
+  autoConfigurePullStrategy: boolean
+  /** "After a pull": how the Changes panel shows what a pull brought in. */
+  pulledChangesDisplay: PulledChangesDisplay
   warnBeforeQuitting: boolean
   breedType: 'dogs' | 'cats'
   vimModeEnabled: boolean
@@ -169,11 +191,23 @@ export interface AppSettings {
    */
   nestDocumentRunTickets: boolean
   /**
+   * "Sort order": in an In Progress column sorted by latest transition, list the tickets that
+   * wait on an answer from the user first, above every other ticket (orchestrators included).
+   * Off, the column is sorted by transition alone, orchestrators on top.
+   */
+  sortNeedsAnswerFirst: boolean
+  /**
    * Once an orchestrator (a run made from a document or from board tickets) is finished with a
    * ticket — merged, the document updated, sitting in Merged — clean its worktree of what git
    * does not track (dependencies, build output; env files stay). Once per ticket.
    */
   cleanFinishedTicketWorktrees: boolean
+  /**
+   * The Board Assistant: its launcher in the board's corner and "New Board Assistant" in the
+   * tab strip's menu. Off, neither is offered; an assistant tab that is already open stays
+   * until it is closed.
+   */
+  boardAssistantEnabled: boolean
 
   // Editor
   defaultEditor: EditorOption
@@ -256,6 +290,11 @@ export interface AppSettings {
   // (Implement document) run tickets and their children, or never.
   ticketKeyDisplay: TicketKeyDisplay
 
+  // The effort-coloured border of the model badge on tickets: off, only for ultracode
+  // launches, or one colour per effort level. A launch at the default model's effort
+  // always keeps the plain border.
+  effortBorderDisplay: EffortBorderDisplay
+
   // Model provider
   showModelProvider: boolean
 
@@ -314,6 +353,11 @@ export interface AppSettings {
 
   // Automated Claude sign-in (email + code typed for you, code fetched from a server)
   autoSignIn: AutoSignInSettings
+  /**
+   * Settings › Accounts › "Refresh sign-ins": a Claude account is offered for a fresh sign-in
+   * when its sign-in ends in less than this many hours.
+   */
+  refreshSignInsThresholdHours: number
 
   // Pet
   pet: PetSettings
@@ -351,6 +395,13 @@ export interface AppSettings {
    */
   manualStepsPromptTemplate: string | null
 
+  /**
+   * Follow-up shortcuts: the saved prompts a ticket's review dialog offers as one-click buttons
+   * (lib/followup-shortcuts.ts). The same list in every project. Read it through
+   * `sanitizeFollowupShortcuts`: the blob may come from another build.
+   */
+  followupShortcuts: FollowupShortcut[]
+
   // Migration flags
   _boardModeMigratedToStickyTab?: boolean
 }
@@ -361,6 +412,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultSetupScript: '',
   autoPullOnTicketMove: true,
   pullBeforeConnection: true,
+  autoConfigurePullStrategy: false,
+  pulledChangesDisplay: DEFAULT_PULLED_CHANGES_DISPLAY,
   warnBeforeQuitting: true,
   breedType: 'dogs',
   vimModeEnabled: false,
@@ -375,7 +428,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   automaticallyCreateTicket: false,
   showMergedColumn: false,
   nestDocumentRunTickets: false,
+  sortNeedsAnswerFirst: true,
   cleanFinishedTicketWorktrees: true,
+  boardAssistantEnabled: false,
   defaultEditor: 'vscode',
   customEditorCommand: '',
   defaultTerminal: 'terminal',
@@ -405,6 +460,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   notificationSoundDone: 'chime',
   notificationSoundAttention: 'ping',
   ticketKeyDisplay: 'always',
+  effortBorderDisplay: DEFAULT_EFFORT_BORDER_DISPLAY,
   showModelProvider: false,
   showRecentProjects: true,
   usageIndicatorMode: 'current-agent',
@@ -449,6 +505,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   telegramConfig: null,
   teleport: null,
   autoSignIn: DEFAULT_AUTO_SIGN_IN_SETTINGS,
+  refreshSignInsThresholdHours: DEFAULT_REFRESH_SIGN_INS_THRESHOLD_HOURS,
   pet: {
     enabled: false,
     petId: 'bee',
@@ -469,6 +526,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   sessionProfilerEnabled: false,
   reviewPromptType: 'standard',
   manualStepsPromptTemplate: null,
+  followupShortcuts: [],
   _boardModeMigratedToStickyTab: false
 }
 
@@ -618,6 +676,8 @@ function extractSettings(state: SettingsState): AppSettings {
     defaultSetupScript: state.defaultSetupScript,
     autoPullOnTicketMove: state.autoPullOnTicketMove,
     pullBeforeConnection: state.pullBeforeConnection,
+    autoConfigurePullStrategy: state.autoConfigurePullStrategy,
+    pulledChangesDisplay: state.pulledChangesDisplay,
     warnBeforeQuitting: state.warnBeforeQuitting,
     breedType: state.breedType,
     vimModeEnabled: state.vimModeEnabled,
@@ -632,7 +692,9 @@ function extractSettings(state: SettingsState): AppSettings {
     automaticallyCreateTicket: state.automaticallyCreateTicket,
     showMergedColumn: state.showMergedColumn,
     nestDocumentRunTickets: state.nestDocumentRunTickets,
+    sortNeedsAnswerFirst: state.sortNeedsAnswerFirst,
     cleanFinishedTicketWorktrees: state.cleanFinishedTicketWorktrees,
+    boardAssistantEnabled: state.boardAssistantEnabled,
     defaultEditor: state.defaultEditor,
     customEditorCommand: state.customEditorCommand,
     defaultTerminal: state.defaultTerminal,
@@ -662,6 +724,7 @@ function extractSettings(state: SettingsState): AppSettings {
     notificationSoundDone: state.notificationSoundDone,
     notificationSoundAttention: state.notificationSoundAttention,
     ticketKeyDisplay: state.ticketKeyDisplay,
+    effortBorderDisplay: state.effortBorderDisplay,
     showModelProvider: state.showModelProvider,
     showRecentProjects: state.showRecentProjects,
     usageIndicatorMode: state.usageIndicatorMode,
@@ -690,6 +753,7 @@ function extractSettings(state: SettingsState): AppSettings {
     telegramConfig: null,
     teleport: state.teleport,
     autoSignIn: state.autoSignIn,
+    refreshSignInsThresholdHours: state.refreshSignInsThresholdHours,
     pet: state.pet,
     voice: state.voice,
     environmentVariables: state.environmentVariables,
@@ -702,6 +766,7 @@ function extractSettings(state: SettingsState): AppSettings {
     sessionProfilerEnabled: state.sessionProfilerEnabled,
     reviewPromptType: state.reviewPromptType,
     manualStepsPromptTemplate: state.manualStepsPromptTemplate,
+    followupShortcuts: state.followupShortcuts,
     _boardModeMigratedToStickyTab: state._boardModeMigratedToStickyTab
   }
 }
@@ -1054,6 +1119,8 @@ export const useSettingsStore = create<SettingsState>()(
         defaultSetupScript: state.defaultSetupScript,
         autoPullOnTicketMove: state.autoPullOnTicketMove,
         pullBeforeConnection: state.pullBeforeConnection,
+        autoConfigurePullStrategy: state.autoConfigurePullStrategy,
+        pulledChangesDisplay: state.pulledChangesDisplay,
         warnBeforeQuitting: state.warnBeforeQuitting,
         breedType: state.breedType,
         vimModeEnabled: state.vimModeEnabled,
@@ -1068,7 +1135,9 @@ export const useSettingsStore = create<SettingsState>()(
         automaticallyCreateTicket: state.automaticallyCreateTicket,
         showMergedColumn: state.showMergedColumn,
         nestDocumentRunTickets: state.nestDocumentRunTickets,
+        sortNeedsAnswerFirst: state.sortNeedsAnswerFirst,
         cleanFinishedTicketWorktrees: state.cleanFinishedTicketWorktrees,
+        boardAssistantEnabled: state.boardAssistantEnabled,
         defaultEditor: state.defaultEditor,
         customEditorCommand: state.customEditorCommand,
         defaultTerminal: state.defaultTerminal,
@@ -1098,6 +1167,7 @@ export const useSettingsStore = create<SettingsState>()(
         notificationSoundDone: state.notificationSoundDone,
         notificationSoundAttention: state.notificationSoundAttention,
         ticketKeyDisplay: state.ticketKeyDisplay,
+        effortBorderDisplay: state.effortBorderDisplay,
         showModelProvider: state.showModelProvider,
         showRecentProjects: state.showRecentProjects,
         usageIndicatorMode: state.usageIndicatorMode,
@@ -1125,6 +1195,7 @@ export const useSettingsStore = create<SettingsState>()(
         hiveOrganizationMinAppVersion: state.hiveOrganizationMinAppVersion,
         tipsEnabled: state.tipsEnabled,
         autoSignIn: state.autoSignIn,
+        refreshSignInsThresholdHours: state.refreshSignInsThresholdHours,
         pet: state.pet,
         voice: state.voice,
         environmentVariables: state.environmentVariables,
@@ -1137,6 +1208,7 @@ export const useSettingsStore = create<SettingsState>()(
         sessionProfilerEnabled: state.sessionProfilerEnabled,
         reviewPromptType: state.reviewPromptType,
         manualStepsPromptTemplate: state.manualStepsPromptTemplate,
+        followupShortcuts: state.followupShortcuts,
         _boardModeMigratedToStickyTab: state._boardModeMigratedToStickyTab
       })
     }

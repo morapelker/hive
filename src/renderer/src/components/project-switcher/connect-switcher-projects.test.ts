@@ -34,7 +34,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   useConnectionStore.setState({ connections: [], selectedConnectionId: null })
   useWorktreeStore.setState({ selectedWorktreeId: 'wt-open' })
-  useKanbanStore.setState({ isPinnedBoardActive: true, isPinnedBoardBehindSession: false })
+  useKanbanStore.setState({
+    isPinnedBoardActive: true,
+    isPinnedBoardBehindSession: false,
+    // The switcher was opened over a ticket.
+    selectedTicketId: 'ticket-1',
+    selectedTicketRef: { ticketId: 'ticket-1', projectId: 'ads-api' }
+  })
 })
 
 describe('canConnectSwitcherProject', () => {
@@ -89,7 +95,7 @@ describe('switcherConnectionPullsFirst', () => {
 })
 
 describe('connectSwitcherProjects', () => {
-  it('creates the connection, selects it and leaves the Pinned Board', async () => {
+  it('creates the connection, selects it, leaves the Pinned Board and closes the open ticket', async () => {
     createConnectionFromProjects.mockResolvedValue({
       ok: true,
       connectionId: 'conn-1',
@@ -112,6 +118,8 @@ describe('connectSwitcherProjects', () => {
     expect(useConnectionStore.getState().selectedConnectionId).toBe('conn-1')
     expect(useWorktreeStore.getState().selectedWorktreeId).toBeNull()
     expect(useKanbanStore.getState().isPinnedBoardActive).toBe(false)
+    expect(useKanbanStore.getState().selectedTicketId).toBeNull()
+    expect(useKanbanStore.getState().selectedTicketRef).toBeNull()
     expect(toastMock.success).toHaveBeenCalledWith('Connection "seller-ios + ads-api" created')
     expect(onError).not.toHaveBeenCalled()
   })
@@ -161,6 +169,7 @@ describe('connectSwitcherProjects', () => {
     expect(useConnectionStore.getState().selectedConnectionId).toBeNull()
     expect(useWorktreeStore.getState().selectedWorktreeId).toBe('wt-open')
     expect(useKanbanStore.getState().isPinnedBoardActive).toBe(true)
+    expect(useKanbanStore.getState().selectedTicketId).toBe('ticket-1')
   })
 
   it('reports a creation that threw the same way', async () => {

@@ -77,7 +77,9 @@ export const DOCUMENT_RUN_ITEM_STATUSES = [
  * - `verifying`: the verify command is running in the integration worktree
  * - `fixing`: a fix session in the integration worktree is repairing a failed verify
  * - `merged`: merged (and verified) into the integration branch
- * - `needs_attention`: the orchestrator gave up on this ticket; the user decides
+ * - `needs_attention`: the orchestrator gave up on this ticket; the user decides. It never
+ *   prompts the session again, but follows it: once the user has it working again (a message
+ *   sent by hand) the ticket is `running` again, and its next turn end is judged anew
  * - `skipped`: excluded by the user (dependents treat it as satisfied)
  * - `cancelled`: the run was cancelled before this ticket finished
  */

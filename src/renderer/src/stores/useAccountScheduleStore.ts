@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import type {
@@ -11,10 +12,18 @@ import type {
 import { toast } from '@/lib/toast'
 import {
   autoSwitchUsage,
-  getMaxUsagePercent,
+  bindingReading,
+  describeAutoSwitchThresholds,
+  isBelowThresholds,
   isProvablyAtOrAbove,
-  pickAutoSwitchTarget
+  pickAutoSwitchTarget,
+  thresholdForGroup,
+  thresholdReadings,
+  type AutoSwitchThresholds,
+  type AutoSwitchWindowGroup,
+  type ThresholdReading
 } from '@/lib/auto-switch-score'
+import { accountUsersKey, fetchOtherAccountUsers } from '@/lib/auto-switch-account-users'
 import { useUsageStore, normalizeUsage } from './useUsageStore'
 import { useAccountStore } from './useAccountStore'
 import { useSettingsStore } from './useSettingsStore'
@@ -36,17 +45,36 @@ export interface ScheduledSwitch {
 }
 
 /**
+ * The thresholds the user picked for auto-switch. One number for every usage
+ * window by default; once the user expands the control into two rows, the
+ * 5-hour window and the weekly windows each get their own and the hop
+ * triggers on whichever is reached first.
+ */
+export interface AutoSwitchThresholdSetting {
+  /**
+   * Utilization percent (0-100) at or above which the hop is triggered: the
+   * 5-hour window's threshold, and every other window's too unless
+   * weeklyThresholdPercent is set.
+   */
+  thresholdPercent: number
+  /**
+   * Set (even when equal to thresholdPercent) while the thresholds are split:
+   * the threshold of the weekly windows — 7-day and per-model.
+   */
+  weeklyThresholdPercent?: number
+}
+
+/**
  * Provider-global "keep me on an account with usage left" mode: when the
- * ACTIVE account crosses thresholdPercent, refresh the saved accounts that
+ * ACTIVE account crosses a threshold, refresh the saved accounts that
  * could plausibly be viable and hop to the one pickAutoSwitchTarget prefers
- * (comfortably under the threshold, soonest 7-day reset first) — then stay
+ * (comfortably under the thresholds, soonest 7-day reset first, an account
+ * other people are already on counting as resetting a day later) — then stay
  * armed for the next crossing. Mutually exclusive with a per-account
  * ScheduledSwitch.
  */
-export interface AutoSwitchConfig {
+export interface AutoSwitchConfig extends AutoSwitchThresholdSetting {
   provider: UsageProvider
-  /** Utilization percent (0-100) at or above which the hop is triggered */
-  thresholdPercent: number
   createdAt: number
   /** Set after a failed attempt (or an empty candidate pool) — don't retry before this time */
   notBefore?: number
@@ -63,6 +91,12 @@ interface AccountScheduleState {
    * still work), and the candidate sweep doesn't bother refreshing it.
    */
   autoSwitchExcluded: Partial<Record<UsageProvider, string[]>>
+  /**
+   * The thresholds auto-switch was last armed with, per provider. Outlives
+   * turning auto-switch off, so turning it back on restores the user's setup
+   * (split or not) instead of the default.
+   */
+  lastAutoSwitchThresholds: Partial<Record<UsageProvider, AutoSwitchThresholdSetting>>
 
   scheduleByTime: (
     provider: UsageProvider,
@@ -77,8 +111,17 @@ interface AccountScheduleState {
     thresholdPercent: number
   ) => void
   cancelSchedule: (provider: UsageProvider) => void
-  /** Enable auto-switch (or update its threshold). Replaces any pending schedule. */
-  setAutoSwitch: (provider: UsageProvider, thresholdPercent: number) => void
+  /**
+   * Enable auto-switch (or update its thresholds). Replaces any pending
+   * schedule. Without `weeklyThresholdPercent`, `thresholdPercent` applies to
+   * every usage window; with it, the thresholds are split (see
+   * AutoSwitchThresholdSetting).
+   */
+  setAutoSwitch: (
+    provider: UsageProvider,
+    thresholdPercent: number,
+    weeklyThresholdPercent?: number
+  ) => void
   disableAutoSwitch: (provider: UsageProvider) => void
   /** Remove an account from auto-switch (or add it back). */
   setAccountAutoSwitchExcluded: (provider: UsageProvider, email: string, excluded: boolean) => void
@@ -106,19 +149,43 @@ function isResetInPast(resetsAt: string | null | undefined): boolean {
   return !isNaN(time) && time < Date.now()
 }
 
+/** The per-window-group thresholds an auto-switch setting stands for. */
+export function autoSwitchThresholds(setting: AutoSwitchThresholdSetting): AutoSwitchThresholds {
+  return {
+    fiveHourPercent: setting.thresholdPercent,
+    weeklyPercent: setting.weeklyThresholdPercent ?? setting.thresholdPercent
+  }
+}
+
+function clampPercent(percent: number): number {
+  return Math.min(100, Math.max(1, Math.round(percent)))
+}
+
 /**
- * 100 when the Claude SDK has reported a live rejected rate-limit window that
- * hasn't reset yet — the account is provably exhausted even if the polled
- * usage snapshot still says less. Cleared on account switch.
+ * The window groups for which the Claude SDK has reported a live rejected
+ * rate-limit window that hasn't reset yet — there the account is provably
+ * exhausted even if the polled usage snapshot still says less. Cleared on
+ * account switch.
  */
-function anthropicRejectedOverlay(): number | null {
+function anthropicRejectedGroups(): AutoSwitchWindowGroup[] {
   const rateLimit = useUsageStore.getState().anthropicRateLimit
-  if (!rateLimit) return null
+  if (!rateLimit) return []
   const nowSeconds = Date.now() / 1000
-  const rejected = [rateLimit.fiveHour, rateLimit.sevenDay].some(
-    (window) => window !== undefined && window.status === 'rejected' && window.resetsAt > nowSeconds
-  )
-  return rejected ? 100 : null
+  const windows: [AutoSwitchWindowGroup, typeof rateLimit.fiveHour][] = [
+    ['fiveHour', rateLimit.fiveHour],
+    ['weekly', rateLimit.sevenDay]
+  ]
+  return windows
+    .filter(
+      ([, window]) =>
+        window !== undefined && window.status === 'rejected' && window.resetsAt > nowSeconds
+    )
+    .map(([group]) => group)
+}
+
+/** 100 when any rate-limit window is live-rejected (see anthropicRejectedGroups). */
+function anthropicRejectedOverlay(): number | null {
+  return anthropicRejectedGroups().length > 0 ? 100 : null
 }
 
 /** Settings › "Ignore Fable usage for auto-switch". */
@@ -131,18 +198,14 @@ function ignoreFableForAutoSwitch(): boolean {
  * for the provider — the 5h window when the plan has one, 7d, and any scoped
  * windows (Fable, etc.) — the number a 'usage' schedule is compared against.
  * A live rejected rate-limit event counts as 100 (anthropic only). Returns
- * null when no fresh usage data is available. `ignoreFable` drops the Fable
- * window (auto-switch only).
+ * null when no fresh usage data is available. (Auto-switch reads the windows
+ * one by one instead: see getAutoSwitchReadings.)
  */
-export function getActiveUsagePercent(
-  provider: UsageProvider,
-  { ignoreFable = false }: { ignoreFable?: boolean } = {}
-): number | null {
+export function getActiveUsagePercent(provider: UsageProvider): number | null {
   const overlay = provider === 'anthropic' ? anthropicRejectedOverlay() : null
   const state = useUsageStore.getState()
-  const normalized = normalizeUsage(provider, state.anthropicUsage, state.openaiUsage)
-  if (!normalized) return overlay
-  const usage = autoSwitchUsage(normalized, ignoreFable)
+  const usage = normalizeUsage(provider, state.anthropicUsage, state.openaiUsage)
+  if (!usage) return overlay
   // A null window is one the plan doesn't have (Anthropic dropped the 5h
   // limit from many plans; the usage API then reports `five_hour: null`):
   // there is nothing there to compare against, so it is skipped.
@@ -157,11 +220,41 @@ export function getActiveUsagePercent(
 }
 
 /**
- * The active account's utilization as auto-switch sees it: like
- * getActiveUsagePercent, minus the Fable window when the user opted out of it.
+ * The active account's current usage windows as armed auto-switch compares
+ * them: each one's utilization next to the threshold of its group (5-hour or
+ * weekly), minus the Fable window when the user opted out of it. A live
+ * rejected rate-limit window counts as 100 in its group (anthropic only).
+ * Empty when auto-switch isn't armed or no fresh usage data is available.
  */
-export function getAutoSwitchUsagePercent(provider: UsageProvider): number | null {
-  return getActiveUsagePercent(provider, { ignoreFable: ignoreFableForAutoSwitch() })
+export function getAutoSwitchReadings(provider: UsageProvider): ThresholdReading[] {
+  const auto = useAccountScheduleStore.getState().autoSwitch[provider]
+  if (!auto) return []
+  const thresholds = autoSwitchThresholds(auto)
+  const state = useUsageStore.getState()
+  const normalized = normalizeUsage(provider, state.anthropicUsage, state.openaiUsage)
+  const readings = normalized
+    ? thresholdReadings(
+        autoSwitchUsage(normalized, ignoreFableForAutoSwitch()),
+        thresholds,
+        Date.now()
+      )
+    : []
+  if (provider === 'anthropic') {
+    for (const group of anthropicRejectedGroups()) {
+      readings.push({ group, percent: 100, thresholdPercent: thresholdForGroup(thresholds, group) })
+    }
+  }
+  return readings
+}
+
+/**
+ * The reading armed auto-switch acts on: the active account's window nearest
+ * its threshold (or furthest past it). The hop is due when its percent is
+ * at/over its thresholdPercent. Null when auto-switch isn't armed or no fresh
+ * usage data is available.
+ */
+export function getAutoSwitchReading(provider: UsageProvider): ThresholdReading | null {
+  return bindingReading(getAutoSwitchReadings(provider))
 }
 
 function activeEmailFor(provider: UsageProvider): string | null {
@@ -181,14 +274,14 @@ function savedAccountUsage(provider: UsageProvider, account: SavedAccountDTO): U
 /**
  * Saved-account ids a candidate sweep may skip: the active account (never a
  * candidate), accounts the user removed from auto-switch, plus accounts whose
- * cached usage PROVES they are at/over the threshold until a known future
+ * cached usage PROVES they are at/over a threshold until a known future
  * reset — refreshing those is a wasted request. Undefined before the first
  * successful account-list load (nothing to prove non-viability from —
  * callers fall back to the full sweep).
  */
 export function computeSweepExclusions(
   provider: UsageProvider,
-  thresholdPercent: number,
+  thresholds: AutoSwitchThresholds,
   activeEmail: string | null
 ): string[] | undefined {
   const usageState = useUsageStore.getState()
@@ -202,7 +295,7 @@ export function computeSweepExclusions(
       if (isExcludedFromAutoSwitch(excluded, provider, account.email)) return true
       const usage = savedAccountUsage(provider, account)
       if (!usage) return false
-      return isProvablyAtOrAbove(autoSwitchUsage(usage, ignoreFable), thresholdPercent, nowMs)
+      return isProvablyAtOrAbove(autoSwitchUsage(usage, ignoreFable), thresholds, nowMs)
     })
     .map((account) => account.id)
 }
@@ -243,6 +336,7 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
       schedules: {},
       autoSwitch: {},
       autoSwitchExcluded: {},
+      lastAutoSwitchThresholds: {},
 
       scheduleByTime: (provider, accountId, email, delayMs) => {
         set((state) => {
@@ -293,19 +387,22 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
         })
       },
 
-      setAutoSwitch: (provider, thresholdPercent) => {
+      setAutoSwitch: (provider, thresholdPercent, weeklyThresholdPercent) => {
+        const setting: AutoSwitchThresholdSetting = {
+          thresholdPercent: clampPercent(thresholdPercent),
+          ...(weeklyThresholdPercent !== undefined && {
+            weeklyThresholdPercent: clampPercent(weeklyThresholdPercent)
+          })
+        }
         set((state) => {
           const { [provider]: _, ...scheduleRest } = state.schedules
           return {
             schedules: scheduleRest,
             autoSwitch: {
               ...state.autoSwitch,
-              [provider]: {
-                provider,
-                thresholdPercent: Math.min(100, Math.max(1, Math.round(thresholdPercent))),
-                createdAt: Date.now()
-              }
-            }
+              [provider]: { provider, ...setting, createdAt: Date.now() }
+            },
+            lastAutoSwitchThresholds: { ...state.lastAutoSwitchThresholds, [provider]: setting }
           }
         })
       },
@@ -340,8 +437,14 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
           const auto = get().autoSwitch[provider]
           if (auto) {
             if (auto.notBefore !== undefined && Date.now() < auto.notBefore) continue
-            const percent = getAutoSwitchUsagePercent(provider)
-            if (percent === null || percent < auto.thresholdPercent) continue
+            // Due when the window nearest its threshold has reached it — the
+            // 5-hour or the weekly one, whichever comes first.
+            const reading = getAutoSwitchReading(provider)
+            if (reading === null || reading.percent < reading.thresholdPercent) continue
+            // `auto` is replaced (new createdAt) whenever the thresholds
+            // change, and every await below re-checks createdAt — so these
+            // stay the armed thresholds for the whole attempt.
+            const thresholds = autoSwitchThresholds(auto)
 
             const backOff = (delayMs: number = RETRY_DELAY_MS): void => {
               set((state) => {
@@ -380,22 +483,24 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
               // those not already refreshed within the sweep window (the
               // pre-warm's data is relied on rather than fetched again). A
               // usage window only accrues until its (known, future) reset time, so
-              // an account whose cached utilization is already at/over the
+              // an account whose cached utilization is already at/over its
               // threshold provably stays there: refreshing it is a wasted
               // request. Anything short of that proof — unknown usage, a
               // passed or missing reset time — stays in the sweep, and the
               // active account is skipped (it is never a candidate). Before
               // the first successful account-list load there is nothing to
               // prove non-viability from — fall back to the full sweep.
-              const excludeAccountIds = computeSweepExclusions(
-                provider,
-                auto.thresholdPercent,
-                activeEmail
-              )
+              const excludeAccountIds = computeSweepExclusions(provider, thresholds, activeEmail)
               // Even when every known account is excluded the (then refresh-
               // free) sweep still runs: the main process lists accounts from
               // the DB, so it refreshes anything this renderer hasn't seen
               // yet, and the post-sweep reload revalidates the cached list.
+
+              // Who else is on which account, asked for alongside the sweep
+              // so it costs the switch no extra time. It never rejects and
+              // gives up after a few seconds (empty: every account counts as
+              // free, the pick is then the reset order alone).
+              const otherUsersRequest = fetchOtherAccountUsers(provider)
 
               let results: RefreshAllResultItem[] | null = null
               let sweepFailed = false
@@ -408,6 +513,7 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
               } catch {
                 sweepFailed = true
               }
+              const otherUsers = await otherUsersRequest
 
               // The sweep awaited an IPC round-trip — the user may have
               // toggled auto-switch off (or re-armed it) in the meantime.
@@ -431,7 +537,7 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
               // the account we're leaving, the user hasn't removed it from
               // auto-switch, its windows carry CURRENT data
               // (all-expired resets right after a refresh means its live usage
-              // is unknown, not zero), and it isn't itself at/over the
+              // is unknown, not zero), and it isn't itself at/over a
               // threshold (hopping there would immediately re-trigger).
               const candidates = useUsageStore
                 .getState()
@@ -446,18 +552,21 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
                 .filter(
                   (c): c is { account: SavedAccountDTO; usage: UsageData } => c.usage !== null
                 )
-                .map((c) => ({ ...c, usage: autoSwitchUsage(c.usage, ignoreFable) }))
-                .filter((c) => {
-                  const maxPercent = getMaxUsagePercent(c.usage, now)
-                  return maxPercent !== null && maxPercent < latest.thresholdPercent
-                })
+                .map((c) => ({
+                  ...c,
+                  usage: autoSwitchUsage(c.usage, ignoreFable),
+                  otherUsers: otherUsers.get(accountUsersKey(c.account.email)) ?? 0
+                }))
+                .filter((c) => isBelowThresholds(c.usage, thresholds, now))
 
-              // Prefers accounts comfortably under the threshold, soonest
-              // 7-day reset first; otherwise the best headroom score.
-              const best = pickAutoSwitchTarget(candidates, latest.thresholdPercent, now)
+              // Prefers accounts comfortably under the thresholds, soonest
+              // 7-day reset first — an account other people are already on
+              // ranks as resetting a day later; otherwise the best headroom
+              // score.
+              const best = pickAutoSwitchTarget(candidates, thresholds, now)
               if (!best) {
                 toast.error(
-                  `Auto-switch: no other account below ${latest.thresholdPercent}% usage to switch to`
+                  `Auto-switch: no other account below ${describeAutoSwitchThresholds(thresholds)} usage to switch to`
                 )
                 backOff()
                 continue
@@ -607,11 +716,31 @@ export const useAccountScheduleStore = create<AccountScheduleState>()(
       partialize: (state) => ({
         schedules: state.schedules,
         autoSwitch: state.autoSwitch,
-        autoSwitchExcluded: state.autoSwitchExcluded
+        autoSwitchExcluded: state.autoSwitchExcluded,
+        lastAutoSwitchThresholds: state.lastAutoSwitchThresholds
       })
     }
   )
 )
+
+/**
+ * The thresholds auto-switch is armed with for `provider`, or undefined while
+ * it is off. Subscribes to the two numbers rather than the config object, so
+ * a retry back-off (which rewrites the config) doesn't re-render the caller.
+ */
+export function useAutoSwitchThresholds(provider: UsageProvider): AutoSwitchThresholds | undefined {
+  const thresholdPercent = useAccountScheduleStore((s) => s.autoSwitch[provider]?.thresholdPercent)
+  const weeklyThresholdPercent = useAccountScheduleStore(
+    (s) => s.autoSwitch[provider]?.weeklyThresholdPercent
+  )
+  return useMemo(
+    () =>
+      thresholdPercent === undefined
+        ? undefined
+        : autoSwitchThresholds({ thresholdPercent, weeklyThresholdPercent }),
+    [thresholdPercent, weeklyThresholdPercent]
+  )
+}
 
 /** Human-readable description of a pending schedule, e.g. "in 42m" / "at 80% usage". */
 export function describeSchedule(schedule: ScheduledSwitch, nowMs: number): string {

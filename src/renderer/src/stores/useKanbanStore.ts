@@ -33,6 +33,10 @@ import {
   type SavedTicketLabelChange
 } from '@shared/lib/ticket-labels'
 import { isClaudeCliCompletionDetected } from '@shared/types/claude-cli-stop-completion'
+import {
+  isTicketShortcutTagEndedByPrompt,
+  settleTicketShortcutTag
+} from '@shared/lib/ticket-shortcut-tag'
 import { isPlanLike } from '../lib/constants'
 import { emitTicketTransition } from '../lib/ticket-transition-events'
 import { useConnectionStore } from './useConnectionStore'
@@ -1277,6 +1281,16 @@ export const useKanbanStore = create<KanbanState>()(
             implementHandled.add(projectId)
             recoveredImplement.add(ticket.current_session_id)
           }
+          // A prompt this project missed while unloaded takes the shortcut tag away, as the
+          // live one does (see syncTicketWithSession).
+          if (
+            recoveredExplicit.has(ticket.current_session_id) &&
+            isTicketShortcutTagEndedByPrompt(ticket)
+          ) {
+            get()
+              .updateTicket(ticket.id, projectId, { shortcut_tag: null })
+              .catch(() => {})
+          }
           // Its session works on the run's document, not on the ticket, or a PRD flow that is
           // on has another prompt for it: it stays where it is (see syncTicketWithSession)
           if (isTicketHeldByDocumentUpdate(ticket.id) || isTicketHeldByPrdFlow(ticket.id)) continue
@@ -1466,7 +1480,15 @@ export const useKanbanStore = create<KanbanState>()(
                     data.awaiting_completion ??
                     (data.column !== undefined && data.column !== t.column
                       ? false
-                      : t.awaiting_completion)
+                      : t.awaiting_completion),
+                  // And it ends the flight of the shortcut tag (the tag itself stays)
+                  // unless the update says what the tag is
+                  ...(data.shortcut_tag === undefined &&
+                  data.column !== undefined &&
+                  data.column !== t.column &&
+                  t.shortcut_tag?.in_flight
+                    ? { shortcut_tag: settleTicketShortcutTag(t.shortcut_tag) }
+                    : {})
                 }
               : t
           )
@@ -1839,7 +1861,12 @@ export const useKanbanStore = create<KanbanState>()(
                   unread: t.column === column ? t.unread : column === 'review',
                   // Mirror the backend rule: a column change drops
                   // awaiting_completion (only a paused in-progress session sets it).
-                  awaiting_completion: t.column === column ? t.awaiting_completion : false
+                  awaiting_completion: t.column === column ? t.awaiting_completion : false,
+                  // And it ends the flight of the shortcut tag: the tag stays on the card,
+                  // and the next prompt to the session takes it away.
+                  ...(t.column !== column && t.shortcut_tag?.in_flight
+                    ? { shortcut_tag: settleTicketShortcutTag(t.shortcut_tag) }
+                    : {})
                 }
               : t
           )
@@ -2118,6 +2145,8 @@ export const useKanbanStore = create<KanbanState>()(
       syncTicketWithSession: (sessionId: string, event: KanbanSessionEvent) => {
         // Find all tickets across all projects referencing this session
         const allTickets = get().tickets
+        // An 'implement' the armed auto-approve answered: nobody prompted the session
+        let planAutoApproved = false
         for (const [projectId, tickets] of allTickets.entries()) {
           for (const ticket of tickets) {
             if (ticket.current_session_id !== sessionId) continue
@@ -2294,6 +2323,7 @@ export const useKanbanStore = create<KanbanState>()(
               case 'implement': {
                 // Plan approved from session view — clear plan_ready, set mode to
                 // build, and consume the one-shot auto-approve flag.
+                if (ticket.auto_approve_plan) planAutoApproved = true
                 if (ticket.plan_ready || ticket.mode !== 'build' || ticket.auto_approve_plan) {
                   get()
                     .updateTicket(ticket.id, projectId, {
@@ -2361,6 +2391,17 @@ export const useKanbanStore = create<KanbanState>()(
                     .updateTicket(ticket.id, projectId, { awaiting_completion: false })
                     .catch(() => {})
                 }
+                // A prompt went to the session: the tag of the follow-up shortcut
+                // sent before it has had its day. Not the shortcut's own prompt,
+                // which is reported while its turn still runs (by the dialog, by
+                // the delivery and by a CLI's prompt hook), and never a streaming
+                // re-emit or a background task's auto-resume: the work those
+                // continue is still the shortcut's.
+                if (event.explicitSend === true && isTicketShortcutTagEndedByPrompt(ticket)) {
+                  get()
+                    .updateTicket(ticket.id, projectId, { shortcut_tag: null })
+                    .catch(() => {})
+                }
                 // Archived tickets never reopen: clearing the column while
                 // archived_at persists would strand them (the archive UI only
                 // renders archived done/merged, so Unarchive would be lost).
@@ -2399,6 +2440,20 @@ export const useKanbanStore = create<KanbanState>()(
         }
         if (event.type === 'implement') {
           pendingImplementReopens.set(sessionId, new Set(allTickets.keys()))
+        }
+        // A follow-up prompt is a board prompt like the one that launched the ticket: pin per
+        // the auto-pin setting, so the ticket it puts back to work shows on the pinned board
+        // (a project unpinned since, say with "Archive & Unpin", returns to it). Plan feedback
+        // typed into a CLI terminal ('plan_followup') arrives here as the explicit
+        // session_working that follows it. The pin goes by the session's tickets in the
+        // database, so a project whose board is not loaded is pinned too.
+        if (
+          (event.type === 'session_working' && event.explicitSend === true) ||
+          (event.type === 'implement' && !planAutoApproved)
+        ) {
+          import('@/lib/auto-pin')
+            .then(({ autoPinForSessionFollowup }) => autoPinForSessionFollowup(sessionId))
+            .catch(() => {})
         }
         // The run ended or its status was cleared (canceled dispatch,
         // interrupt, teardown) — any not-yet-recovered reopen is moot, and a

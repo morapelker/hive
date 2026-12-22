@@ -7,6 +7,7 @@ import type {
   GitStatusChangedEvent,
   PRReviewComment
 } from '@shared/types/git'
+import type { GitPullSummary } from '@shared/git-pull-summary'
 import { getRendererRpcClient } from './rpc-client'
 
 type GitFileStatusesResult = {
@@ -165,6 +166,12 @@ type GitPullResult = {
   success: boolean
   updated?: boolean
   error?: string
+  /** Git refused for want of a pull strategy; pulling with `configureStrategy` sets one. */
+  needsPullStrategy?: boolean
+  /**
+   * The commits and files the pull brought in. Absent when it brought nothing.
+   */
+  summary?: GitPullSummary
 }
 
 type GitMergeResult = {
@@ -518,17 +525,23 @@ export const gitApi = {
       branch,
       force
     }),
+  /**
+   * `configureStrategy`: should git refuse the pull because the repository has no pull
+   * strategy, run `git config pull.rebase false` there and pull again.
+   */
   pull: async (
     worktreePath: string,
     remote?: string,
     branch?: string,
-    rebase?: boolean
+    rebase?: boolean,
+    configureStrategy?: boolean
   ): Promise<GitPullResult> =>
     getRendererRpcClient().request<GitPullResult>('gitOps.pull', {
       worktreePath,
       remote,
       branch,
-      rebase
+      rebase,
+      configureStrategy
     }),
   /**
    * Fast-forward local `branch` to origin wherever it is checked out; `worktreePath` is any

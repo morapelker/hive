@@ -11,6 +11,12 @@ import { useSettingsStore } from '../useSettingsStore'
 import { toast } from '@/lib/toast'
 import type { RefreshAllResultItem, SavedAccountDTO, UsageData } from '@shared/types/usage'
 
+const fetchHiveAccountMembers = vi.hoisted(() => vi.fn())
+vi.mock('@/api/hive-enterprise/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/hive-enterprise/client')>()),
+  fetchHiveAccountMembers
+}))
+
 vi.mock('@/lib/toast', () => ({
   toast: {
     error: vi.fn(),
@@ -55,7 +61,12 @@ describe('useAccountScheduleStore auto-switch', () => {
     vi.setSystemTime(new Date('2026-07-16T10:00:00.000Z'))
     vi.clearAllMocks()
 
-    useAccountScheduleStore.setState({ schedules: {}, autoSwitch: {}, autoSwitchExcluded: {} })
+    useAccountScheduleStore.setState({
+      schedules: {},
+      autoSwitch: {},
+      autoSwitchExcluded: {},
+      lastAutoSwitchThresholds: {}
+    })
     resetExecutingProvidersForTests()
     useAccountStore.setState({ anthropicEmail: 'current@x.com', openaiEmail: null })
 
@@ -82,6 +93,7 @@ describe('useAccountScheduleStore auto-switch', () => {
       anthropicIsLoading: false,
       anthropicLastError: null,
       anthropicLastRetryAfter: null,
+      anthropicRateLimit: null,
       openaiUsage: null,
       openaiIsLoading: false,
       savedAccounts: { anthropic: refreshedAccounts, openai: [] },
@@ -104,7 +116,7 @@ describe('useAccountScheduleStore auto-switch', () => {
 
   afterEach(() => {
     resetRendererRpcClientForTests()
-    useSettingsStore.setState({ ignoreFableForAutoSwitch: false })
+    useSettingsStore.setState({ ignoreFableForAutoSwitch: false, hiveAuthToken: null, hiveOrganizationId: null, hiveLoggedInEmail: null })
     vi.useRealTimers()
   })
 
@@ -143,6 +155,143 @@ describe('useAccountScheduleStore auto-switch', () => {
 
     store.disableAutoSwitch('anthropic')
     expect(useAccountScheduleStore.getState().autoSwitch.anthropic).toBeUndefined()
+  })
+
+  it('splits the thresholds when a weekly one is given, and merges them when it is not', () => {
+    const store = useAccountScheduleStore.getState()
+    store.setAutoSwitch('anthropic', 90, 97)
+    expect(useAccountScheduleStore.getState().autoSwitch.anthropic).toMatchObject({
+      thresholdPercent: 90,
+      weeklyThresholdPercent: 97
+    })
+
+    // Both are clamped like the single threshold.
+    store.setAutoSwitch('anthropic', 300, -5)
+    expect(useAccountScheduleStore.getState().autoSwitch.anthropic).toMatchObject({
+      thresholdPercent: 100,
+      weeklyThresholdPercent: 1
+    })
+
+    store.setAutoSwitch('anthropic', 95)
+    const merged = useAccountScheduleStore.getState().autoSwitch.anthropic
+    expect(merged?.thresholdPercent).toBe(95)
+    expect(merged?.weeklyThresholdPercent).toBeUndefined()
+  })
+
+  it('remembers the last thresholds per provider across disabling auto-switch', () => {
+    const store = useAccountScheduleStore.getState()
+    store.setAutoSwitch('anthropic', 85, 97)
+    store.setAutoSwitch('openai', 95)
+    store.disableAutoSwitch('anthropic')
+    store.disableAutoSwitch('openai')
+
+    const state = useAccountScheduleStore.getState()
+    expect(state.autoSwitch).toEqual({})
+    expect(state.lastAutoSwitchThresholds).toEqual({
+      anthropic: { thresholdPercent: 85, weeklyThresholdPercent: 97 },
+      openai: { thresholdPercent: 95 }
+    })
+  })
+
+  describe('with split thresholds (5h 90% / weekly 97%)', () => {
+    const arm = (): void => useAccountScheduleStore.getState().setAutoSwitch('anthropic', 90, 97)
+
+    it('does nothing while each window is below its own threshold', async () => {
+      // 93% weekly would trip a shared 90% threshold — not the weekly 97%.
+      useUsageStore.setState({ anthropicUsage: makeUsage(85, 93) })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(refreshAllCalls()).toHaveLength(0)
+      expect(switchCalls()).toHaveLength(0)
+    })
+
+    it('switches when the 5h window reaches its threshold first', async () => {
+      useUsageStore.setState({ anthropicUsage: makeUsage(90, 40) })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(1)
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-2' })
+    })
+
+    it('switches when the weekly window reaches its threshold first', async () => {
+      useUsageStore.setState({ anthropicUsage: makeUsage(40, 97) })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(1)
+    })
+
+    it('holds a per-model (Fable) window to the weekly threshold', async () => {
+      const fable = (percent: number): UsageData => ({
+        ...makeUsage(40, 40),
+        scoped: [
+          {
+            label: 'Fable',
+            used_percent: percent,
+            resets_at: new Date(Date.now() + 3_600_000).toISOString()
+          }
+        ]
+      })
+      useUsageStore.setState({ anthropicUsage: fable(93) })
+      arm()
+      await useAccountScheduleStore.getState().checkSchedules()
+      expect(switchCalls()).toHaveLength(0)
+
+      useUsageStore.setState({ anthropicUsage: fable(97) })
+      await useAccountScheduleStore.getState().checkSchedules()
+      expect(switchCalls()).toHaveLength(1)
+    })
+
+    it('switches on a live rejected weekly window whatever the polled numbers say', async () => {
+      useUsageStore.setState({
+        anthropicUsage: makeUsage(10, 10),
+        anthropicRateLimit: {
+          sevenDay: { status: 'rejected', resetsAt: Date.now() / 1000 + 3600 },
+          updatedAt: Date.now()
+        }
+      })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(1)
+    })
+
+    it('judges candidates, and the sweep exclusions, per window', async () => {
+      // acc-2: 93% weekly — over a shared 90%, fine under the weekly 97%.
+      // acc-3: 91% 5h — over the 5h threshold, however empty its week is.
+      refreshedAccounts[1] = makeAccount('acc-2', 'best@x.com', makeUsage(10, 93))
+      refreshedAccounts[2] = makeAccount('acc-3', 'meh@x.com', makeUsage(91, 0))
+      useUsageStore.setState({ savedAccounts: { anthropic: refreshedAccounts, openai: [] } })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      const sweepParams = refreshAllCalls()[0][1] as { excludeAccountIds?: string[] }
+      expect(sweepParams.excludeAccountIds).toContain('acc-3')
+      expect(sweepParams.excludeAccountIds).not.toContain('acc-2')
+      expect(switchCalls()).toHaveLength(1)
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-2' })
+    })
+
+    it('names both thresholds when no other account is below them', async () => {
+      refreshedAccounts[1] = makeAccount('acc-2', 'best@x.com', makeUsage(95, 10))
+      refreshedAccounts[2] = makeAccount('acc-3', 'meh@x.com', makeUsage(10, 98))
+      useUsageStore.setState({ savedAccounts: { anthropic: refreshedAccounts, openai: [] } })
+      arm()
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(0)
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('no other account below 90% 5h / 97% weekly usage')
+      )
+    })
   })
 
   it('does nothing while the active account is below the threshold', async () => {
@@ -238,6 +387,89 @@ describe('useAccountScheduleStore auto-switch', () => {
 
     expect(switchCalls()).toHaveLength(1)
     expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+  })
+
+  describe('with other people of the organisation on the accounts', () => {
+    const DAY = 86_400_000
+    const withSevenDayReset = (usage: UsageData, inMs: number): UsageData => ({
+      ...usage,
+      seven_day: {
+        utilization: usage.seven_day?.utilization ?? 0,
+        resets_at: new Date(Date.now() + inMs).toISOString()
+      }
+    })
+    const member = (id: string, accountEmail: string): unknown => ({
+      provider: 'anthropic',
+      accountEmail,
+      lastSeenAt: new Date().toISOString(),
+      member: { id, email: `${id}@company.com`, name: id, picture: null }
+    })
+
+    beforeEach(() => {
+      fetchHiveAccountMembers.mockReset()
+      useSettingsStore.setState({
+        hiveAuthToken: 'token',
+        hiveOrganizationId: 'org-1',
+        hiveLoggedInEmail: 'self@company.com'
+      })
+      // acc-3's weekly window resets first; acc-2's 12 hours later.
+      refreshedAccounts[1] = makeAccount(
+        'acc-2',
+        'best@x.com',
+        withSevenDayReset(makeUsage(10, 20), 2 * DAY + DAY / 2)
+      )
+      refreshedAccounts[2] = makeAccount(
+        'acc-3',
+        'meh@x.com',
+        withSevenDayReset(makeUsage(60, 50), 2 * DAY)
+      )
+      useUsageStore.setState({ savedAccounts: { anthropic: refreshedAccounts, openai: [] } })
+      useAccountScheduleStore.getState().setAutoSwitch('anthropic', 90)
+    })
+
+    it('picks the soonest reset while nobody else is on it', async () => {
+      fetchHiveAccountMembers.mockResolvedValue([])
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+    })
+
+    it('prefers the free account resetting within a day after the one a colleague is on', async () => {
+      fetchHiveAccountMembers.mockResolvedValue([member('ann', 'Meh@x.com')])
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()).toHaveLength(1)
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-2' })
+    })
+
+    it('does not count the caller as someone on the account', async () => {
+      fetchHiveAccountMembers.mockResolvedValue([member('self', 'meh@x.com')])
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+    })
+
+    it('picks by the reset order alone when the member list cannot be read', async () => {
+      fetchHiveAccountMembers.mockResolvedValue(null)
+
+      await useAccountScheduleStore.getState().checkSchedules()
+
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+    })
+
+    it('switches without the member list once it has not answered for a few seconds', async () => {
+      fetchHiveAccountMembers.mockReturnValue(new Promise(() => {}))
+
+      const check = useAccountScheduleStore.getState().checkSchedules()
+      await vi.advanceTimersByTimeAsync(5_000)
+      await check
+
+      expect(switchCalls()).toHaveLength(1)
+      expect(switchCalls()[0][1]).toEqual({ accountId: 'acc-3' })
+    })
   })
 
   it('targets an account whose plan has no 5h window (five_hour: null)', async () => {

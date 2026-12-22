@@ -222,6 +222,10 @@ function armCodexTurnWatcher(
         kind: end.kind,
         hasError: !!end.error
       })
+      // As for a Stop hook: a title-derived 'working' still pending belongs to the
+      // turn that just ended, and must not undo this 'completed' (nor, when the
+      // turn failed, read as the session going back to work and drop its error).
+      cancelCodexWorkingFallback(sessionId)
       clearClaudeCliInteractions(sessionId)
       clearClaudeCliSubagentTracking(sessionId)
       if (end.error) {
@@ -743,13 +747,15 @@ export function isAgentCliTerminal(terminalId: string): boolean {
 }
 
 /**
- * Whether a live agent CLI's turn ended in a pause rather than a completion: its last
- * status is a main-agent Stop classified `waiting` (a scheduled wakeup, subagent or
- * Monitor still pending — the agent will be woken again without the user).
+ * Whether a live agent CLI will be woken again without the user: its last status is a
+ * main-agent Stop classified `waiting` (a subagent, Monitor or scheduled wakeup that is due
+ * soon is still pending), or one that reported a wakeup scheduled for later. That wakeup did
+ * not hold the turn open, but it lives in the CLI process and dies with it.
  */
 export function isClaudeCliTurnPaused(terminalId: string): boolean {
   const last = claudeCliLastStatus.get(terminalId)
-  return last?.status === 'completed' && last.metadata?.completion === 'waiting'
+  if (last?.status !== 'completed') return false
+  return last.metadata?.completion === 'waiting' || (last.metadata?.laterWakeups ?? 0) > 0
 }
 
 /**

@@ -1,7 +1,8 @@
 // "New PRD → orchestrator ticket": the form. What it shows when it opens (both checkmarks on,
 // the agent and model chosen last), what keeps "Start" off (a missing name or prompt, a name
 // with no letter or digit, a project the flow cannot run in, a document already on disk under
-// the name), exactly what "Start" hands to startPrdFlow, and what a refused and an accepted
+// the name), exactly what "Start" hands to startPrdFlow, the tasks prompt suffix (what the
+// form opens with, and what it says of remembering it), and what a refused and an accepted
 // start do. Starting a flow and finding where it runs are lib/prd-flow's: both are faked here.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -63,6 +64,10 @@ const startButton = (): HTMLButtonElement =>
   screen.getByTestId('prd-flow-start-btn') as HTMLButtonElement
 const research = (): HTMLElement => screen.getByTestId('prd-flow-research-checkbox')
 const clarify = (): HTMLElement => screen.getByTestId('prd-flow-clarify-checkbox')
+const suffixInput = (): HTMLTextAreaElement =>
+  screen.getByTestId('prd-flow-tasks-suffix-input') as HTMLTextAreaElement
+const rememberSuffix = (): HTMLElement =>
+  screen.getByTestId('prd-flow-remember-tasks-suffix-checkbox')
 const filesLine = (): string => screen.getByTestId('prd-flow-files').textContent ?? ''
 const errorLine = (): string | null => screen.queryByTestId('prd-flow-error')?.textContent ?? null
 
@@ -286,6 +291,7 @@ describe('"Start"', () => {
         prompt: 'Build a code mode\n\nwith a preview',
         research: ticked.research,
         clarify: ticked.clarify,
+        tasksSuffix: '',
         launch: null
       })
     }
@@ -424,6 +430,107 @@ describe('"Start"', () => {
 
     expect(usePrdFlowStore.getState().dialog.open).toBe(false)
     expect(start.startPrdFlow).not.toHaveBeenCalled()
+  })
+})
+
+describe('the tasks prompt suffix', () => {
+  const SUFFIX = 'For the tasks - name them using letters rather than numbers'
+
+  it('opens empty and not remembered, and says where it goes', async () => {
+    await openForm()
+
+    expect(suffixInput().value).toBe('')
+    expect(suffixInput().placeholder).toBe(SUFFIX)
+    expect(rememberSuffix()).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByLabelText(/^Tasks prompt suffix/)).toBe(suffixInput())
+    expect(
+      screen.getByText(
+        'Added to the end of the prompt that asks for the tasks file, once the PRD is written.'
+      )
+    ).toBeTruthy()
+    expect(screen.getByText('Remember it for future PRD flows')).toBeTruthy()
+  })
+
+  it('is not needed to start, and is handed over empty with nothing said of remembering', async () => {
+    await openForm()
+    fill('code mode', 'Build a code mode')
+
+    await press(() => fireEvent.click(startButton()))
+
+    const [input] = start.startPrdFlow.mock.calls[0]
+    expect(input.tasksSuffix).toBe('')
+    expect(input.rememberTasksSuffix).toBeUndefined()
+  })
+
+  it('hands over what was typed, without the space around it, for this flow alone', async () => {
+    await openForm()
+    fill('code mode', 'Build a code mode')
+    fireEvent.change(suffixInput(), { target: { value: `  ${SUFFIX}\n` } })
+
+    await press(() => fireEvent.click(startButton()))
+
+    const [input] = start.startPrdFlow.mock.calls[0]
+    expect(input.tasksSuffix).toBe(SUFFIX)
+    expect(input.rememberTasksSuffix).toBeUndefined()
+    // What is remembered is startPrdFlow's to write, not the form's
+    expect(usePrdFlowStore.getState().tasksSuffixPref).toBe('')
+  })
+
+  it('asks for it to be remembered when the checkmark is ticked', async () => {
+    await openForm()
+    fill('code mode', 'Build a code mode')
+    fireEvent.change(suffixInput(), { target: { value: SUFFIX } })
+    fireEvent.click(rememberSuffix())
+
+    await press(() => fireEvent.click(startButton()))
+
+    expect(start.startPrdFlow).toHaveBeenCalledWith(
+      expect.objectContaining({ tasksSuffix: SUFFIX, rememberTasksSuffix: true })
+    )
+  })
+
+  it('opens with the remembered suffix, ticked, and keeps it remembered with what it says now', async () => {
+    usePrdFlowStore.setState({ tasksSuffixPref: SUFFIX })
+    await openForm()
+    expect(suffixInput().value).toBe(SUFFIX)
+    expect(rememberSuffix()).toHaveAttribute('aria-checked', 'true')
+
+    fill('code mode', 'Build a code mode')
+    fireEvent.change(suffixInput(), { target: { value: 'keep every ticket small' } })
+    await press(() => fireEvent.click(startButton()))
+
+    expect(start.startPrdFlow).toHaveBeenCalledWith(
+      expect.objectContaining({ tasksSuffix: 'keep every ticket small', rememberTasksSuffix: true })
+    )
+  })
+
+  it('asks for the remembered suffix to be forgotten once it is unticked, and still sends it', async () => {
+    usePrdFlowStore.setState({ tasksSuffixPref: SUFFIX })
+    await openForm()
+    fill('code mode', 'Build a code mode')
+    fireEvent.click(rememberSuffix())
+
+    await press(() => fireEvent.click(startButton()))
+
+    expect(start.startPrdFlow).toHaveBeenCalledWith(
+      expect.objectContaining({ tasksSuffix: SUFFIX, rememberTasksSuffix: false })
+    )
+  })
+
+  it('is the remembered one again in the next form, whatever was typed over it', async () => {
+    usePrdFlowStore.setState({ tasksSuffixPref: SUFFIX })
+    await openForm()
+    fireEvent.change(suffixInput(), { target: { value: 'something else' } })
+    fireEvent.click(rememberSuffix())
+    await press(() => fireEvent.click(screen.getByTestId('prd-flow-cancel-btn')))
+
+    await act(async () => {
+      usePrdFlowStore.getState().openDialog('proj-1')
+    })
+
+    expect(suffixInput().value).toBe(SUFFIX)
+    expect(rememberSuffix()).toHaveAttribute('aria-checked', 'true')
+    expect(usePrdFlowStore.getState().tasksSuffixPref).toBe(SUFFIX)
   })
 })
 

@@ -1,7 +1,13 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { LayoutGroup, motion } from 'motion/react'
 import { Pin } from 'lucide-react'
-import { byTransitionDesc, parseTicketKey, ticketKey, useKanbanStore } from '@/stores/useKanbanStore'
+import {
+  byTransitionDesc,
+  isTransitionSortOn,
+  parseTicketKey,
+  ticketKey,
+  useKanbanStore
+} from '@/stores/useKanbanStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { usePinnedStore } from '@/stores/usePinnedStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -9,6 +15,11 @@ import { useBoardChatStore } from '@/stores/useBoardChatStore'
 import { useSessionStore } from '@/stores/useSessionStore'
 import { useFavoriteTicketsStore } from '@/stores/useFavoriteTicketsStore'
 import { useTicketLabelsStore } from '@/stores/useTicketLabelsStore'
+import {
+  liftTicketsNeedingAnswer,
+  ticketNeedsAnswer,
+  useSessionsNeedingAnswer
+} from '@/components/kanban/needs-answer-first'
 import { KanbanColumn } from '@/components/kanban/KanbanColumn'
 import { KanbanTicketModal } from '@/components/kanban/KanbanTicketModal'
 import { BoardChatLauncher } from '@/components/kanban/BoardChatLauncher'
@@ -27,6 +38,7 @@ import { useMarkdownKanbanWatcher } from '@/hooks/useMarkdownKanbanWatcher'
 import { cardOccurrenceKeys } from '@/components/kanban/kanban-card-identity'
 import { normalizeSearchText, ticketMatchesQuery } from '@/lib/board-search'
 import { nestedRunChildIds } from '@/lib/document-flow/run-children'
+import { isDocumentRunTicket } from '@shared/document-flow/run-ticket'
 import type { KanbanTicket, KanbanTicketColumn } from '../../../../main/db/types'
 
 const COLUMNS: KanbanTicketColumn[] = ['todo', 'in_progress', 'review', 'done']
@@ -61,6 +73,7 @@ export function KanbanBoard({ projectId, connectionId, isPinnedMode }: KanbanBoa
     return state.snapshots[key]?.status ?? 'idle'
   })
   const showMergedColumn = useSettingsStore((state) => state.showMergedColumn)
+  const boardAssistantEnabled = useSettingsStore((state) => state.boardAssistantEnabled)
   const isFavoritesPaneOpen = useFavoriteTicketsStore((state) => state.isPaneOpen)
   const boardAssistantByProject = useSessionStore((state) => state.boardAssistantByProject)
   const createBoardAssistantSession = useSessionStore((s) => s.createBoardAssistantSession)
@@ -123,7 +136,7 @@ export function KanbanBoard({ projectId, connectionId, isPinnedMode }: KanbanBoa
 
   const allTickets = useKanbanStore((state) => state.tickets)
   // Re-render (and re-run the column getters) when a per-column sort toggle flips
-  useKanbanStore((state) => state.transitionSortByColumn)
+  const transitionSortByColumn = useKanbanStore((state) => state.transitionSortByColumn)
 
   const isConnectionMode = !!connectionId
   // Board of a saved-connection project (projects.kind === 'connection'):
@@ -422,18 +435,47 @@ export function KanbanBoard({ projectId, connectionId, isPinnedMode }: KanbanBoa
   const withoutNestedChildren = <T extends { id: string }>(list: T[]): T[] =>
     nestedChildIds.size === 0 ? list : list.filter((t) => !nestedChildIds.has(t.id))
 
-  const ticketsFor = (column: KanbanTicketColumn): KanbanTicket[] =>
-    filterBoardTickets(
-      withoutNestedChildren(
-        isPinnedMode
-          ? getTicketsByColumnForPinned(column)
-          : isConnectionMode
-            ? getTicketsByColumnForConnection(connectionId, column)
-            : projectId
-              ? getTicketsByColumn(projectId, column)
-              : []
-      )
+  // "Sort order" (a setting, on by default): a sorted In Progress column lists the tickets that
+  // wait on an answer from the user first, above the orchestrators too. Only the order shown
+  // changes, so a ticket is back in its place as soon as it was answered. A run's card stands
+  // in for the tickets folded into it: it is lifted while one of them waits.
+  const sortNeedsAnswerFirst = useSettingsStore((state) => state.sortNeedsAnswerFirst)
+  // The store keys the pinned and connection boards' toggles under '', see transitionSortKey
+  const liftsNeedsAnswer =
+    sortNeedsAnswerFirst &&
+    isTransitionSortOn(
+      transitionSortByColumn,
+      isPinnedMode || isConnectionMode ? '' : (projectId ?? ''),
+      'in_progress'
     )
+  const sessionsNeedingAnswer = useSessionsNeedingAnswer(liftsNeedsAnswer)
+  const needsAnswer = (ticket: KanbanTicket): boolean =>
+    ticketNeedsAnswer(ticket, sessionsNeedingAnswer) ||
+    (nestedChildIds.size > 0 &&
+      isDocumentRunTicket(ticket) &&
+      (allTickets.get(ticket.project_id) ?? []).some(
+        (child) =>
+          child.parent_ticket_id === ticket.id &&
+          nestedChildIds.has(child.id) &&
+          ticketNeedsAnswer(child, sessionsNeedingAnswer)
+      ))
+
+  const ticketsFor = (column: KanbanTicketColumn): KanbanTicket[] => {
+    const listed = withoutNestedChildren(
+      isPinnedMode
+        ? getTicketsByColumnForPinned(column)
+        : isConnectionMode
+          ? getTicketsByColumnForConnection(connectionId, column)
+          : projectId
+            ? getTicketsByColumn(projectId, column)
+            : []
+    )
+    return filterBoardTickets(
+      column === 'in_progress' && liftsNeedsAnswer
+        ? liftTicketsNeedingAnswer(listed, needsAnswer)
+        : listed
+    )
+  }
 
   // Aggregate archived tickets across all connection member projects for the done column
   const connectionArchivedDoneTickets = isConnectionMode
@@ -595,36 +637,38 @@ export function KanbanBoard({ projectId, connectionId, isPinnedMode }: KanbanBoa
         )}
         {isFavoritesPaneOpen && <FavoriteTicketsPane />}
         </div>
-        <div
-          className={cn(
-            'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-end p-4',
-            // Keep the launcher clear of the favorites pane
-            isFavoritesPaneOpen && 'pr-[19.5rem]'
-          )}
-        >
-          <BoardChatLauncher
-            disabled={Boolean(isPinnedMode) || !projectId || isConnectionProjectBoard}
-            disabledReason={
-              isPinnedMode
-                ? 'Board Assistant is not available on pinned multi-project boards yet.'
-                : !projectId
-                  ? 'No project selected.'
-                  : isConnectionProjectBoard
-                    ? 'Board Assistant is not available on connection project boards yet.'
-                    : undefined
-            }
-            onClick={() => {
-              if (!projectId) return
-              const existing = boardAssistantByProject.get(projectId)
-              if (existing) {
-                focusBoardAssistantSession(projectId)
-              } else {
-                void createBoardAssistantSession(projectId)
+        {boardAssistantEnabled && (
+          <div
+            className={cn(
+              'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-end p-4',
+              // Keep the launcher clear of the favorites pane
+              isFavoritesPaneOpen && 'pr-[19.5rem]'
+            )}
+          >
+            <BoardChatLauncher
+              disabled={Boolean(isPinnedMode) || !projectId || isConnectionProjectBoard}
+              disabledReason={
+                isPinnedMode
+                  ? 'Board Assistant is not available on pinned multi-project boards yet.'
+                  : !projectId
+                    ? 'No project selected.'
+                    : isConnectionProjectBoard
+                      ? 'Board Assistant is not available on connection project boards yet.'
+                      : undefined
               }
-            }}
-            status={boardChatStatus}
-          />
-        </div>
+              onClick={() => {
+                if (!projectId) return
+                const existing = boardAssistantByProject.get(projectId)
+                if (existing) {
+                  focusBoardAssistantSession(projectId)
+                } else {
+                  void createBoardAssistantSession(projectId)
+                }
+              }}
+              status={boardChatStatus}
+            />
+          </div>
+        )}
       </div>
     </LayoutGroup>
   )

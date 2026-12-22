@@ -14,7 +14,20 @@ import openaiIcon from '@/assets/model-icons/openai.svg'
 import { isAgentSdkAvailable } from '@/lib/agent-sdk-availability'
 import { isForceBoardMode } from '@/api/hive-enterprise/client'
 import { resolveAutoPinMode } from '@/lib/auto-pin'
-import type { AutoPinMode, TicketKeyDisplay } from '@/stores/useSettingsStore'
+import {
+  effortBorderLegend,
+  isDefaultEffort,
+  normalizeEffortBorderDisplay,
+  resolveDefaultEffort
+} from '@/lib/effort-border'
+import { ticketPillClass } from '@/components/kanban/pill'
+import { normalizePulledChangesDisplay } from '@/lib/pulled-changes'
+import type {
+  AutoPinMode,
+  EffortBorderDisplay,
+  PulledChangesDisplay,
+  TicketKeyDisplay
+} from '@/stores/useSettingsStore'
 import { SettingsDevFolder } from './SettingsDevFolder'
 
 const TICKET_KEY_DISPLAY_OPTIONS: { value: TicketKeyDisplay; label: string; testId: string }[] =
@@ -27,6 +40,26 @@ const TICKET_KEY_DISPLAY_OPTIONS: { value: TicketKeyDisplay; label: string; test
     },
     { value: 'never', label: 'Never', testId: 'ticket-key-display-never' }
   ]
+
+const EFFORT_BORDER_DISPLAY_OPTIONS: {
+  value: EffortBorderDisplay
+  label: string
+  testId: string
+}[] = [
+  { value: 'none', label: 'Off', testId: 'effort-border-display-none' },
+  { value: 'ultracode', label: 'Ultracode only', testId: 'effort-border-display-ultracode' },
+  { value: 'all', label: 'All effort levels', testId: 'effort-border-display-all' }
+]
+
+const PULLED_CHANGES_DISPLAY_OPTIONS: {
+  value: PulledChangesDisplay
+  label: string
+  testId: string
+}[] = [
+  { value: 'off', label: 'Toast only', testId: 'pulled-changes-display-off' },
+  { value: 'auto-hide', label: 'List for 10 seconds', testId: 'pulled-changes-display-auto-hide' },
+  { value: 'keep', label: 'List until dismissed', testId: 'pulled-changes-display-keep' }
+]
 
 const AUTO_PIN_MODE_OPTIONS: { value: AutoPinMode; label: string; testId: string }[] = [
   { value: 'off', label: 'Off', testId: 'auto-pin-mode-off' },
@@ -90,13 +123,17 @@ export function SettingsGeneral(): React.JSX.Element {
     autoStartSession,
     autoPullBeforeWorktree,
     autoPullOnTicketMove,
+    autoConfigurePullStrategy,
+    pulledChangesDisplay: storedPulledChangesDisplay,
     warnBeforeQuitting,
     boardMode,
     followUpTriggerColumn,
     automaticallyCreateTicket,
     showMergedColumn,
     nestDocumentRunTickets,
+    sortNeedsAnswerFirst,
     cleanFinishedTicketWorktrees,
+    boardAssistantEnabled,
     vimModeEnabled,
     ticketAutocompleteEnabled,
     keepAwakeEnabled,
@@ -111,6 +148,7 @@ export function SettingsGeneral(): React.JSX.Element {
     showAutomations,
     showRecentProjects,
     ticketKeyDisplay,
+    effortBorderDisplay: storedEffortBorderDisplay,
     showModelProvider,
     usageIndicatorMode,
     usageIndicatorProviders,
@@ -123,6 +161,11 @@ export function SettingsGeneral(): React.JSX.Element {
     setActiveSection
   } = useSettingsStore()
   const { resetToDefaults: resetShortcuts } = useShortcutStore()
+  const effortBorderDisplay = normalizeEffortBorderDisplay(storedEffortBorderDisplay)
+  const pulledChangesDisplay = normalizePulledChangesDisplay(storedPulledChangesDisplay)
+  const effortBorderLevels = effortBorderLegend(effortBorderDisplay)
+  // The legend marks the build-mode default; a ticket is compared with its own mode's default.
+  const defaultEffort = useSettingsStore((s) => resolveDefaultEffort(s))
   // Org "Force board mode" policy overrides auto-start (off) and auto-pin
   // (Root branch); both controls are locked while it is active.
   const forceBoardMode = useSettingsStore(isForceBoardMode)
@@ -278,6 +321,68 @@ export function SettingsGeneral(): React.JSX.Element {
         </button>
       </div>
 
+      {/* Set a missing pull strategy without asking ("Remember my choice" of the pull dialog) */}
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <label className="text-sm font-medium">Set up pulling automatically</label>
+          <p className="text-xs text-muted-foreground">
+            When a pull is refused because a repository has not been told how to combine
+            diverged branches, run <code className="font-mono">git config pull.rebase false</code>{' '}
+            there and pull again without asking.
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-checked={autoConfigurePullStrategy}
+          onClick={() => updateSetting('autoConfigurePullStrategy', !autoConfigurePullStrategy)}
+          className={cn(
+            'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
+            autoConfigurePullStrategy ? 'bg-primary' : 'bg-muted'
+          )}
+          data-testid="auto-configure-pull-strategy-toggle"
+        >
+          <span
+            className={cn(
+              'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
+              autoConfigurePullStrategy ? 'translate-x-4' : 'translate-x-0'
+            )}
+          />
+        </button>
+      </div>
+
+      {/* What the Changes panel shows of the files a pull brought in */}
+      <div className="space-y-2">
+        <label className="text-sm font-medium">After a pull</label>
+        <p className="text-xs text-muted-foreground">
+          List the files a pull changed, with their added and removed lines, at the top of the
+          Changes panel. For 10 seconds, after which one line with the totals stays there to
+          open the list again; until you dismiss it; or not at all, with only the toast to say
+          the pull worked.
+        </p>
+        <div className="flex gap-2" role="radiogroup" data-testid="pulled-changes-display">
+          {PULLED_CHANGES_DISPLAY_OPTIONS.map((option) => {
+            const selected = pulledChangesDisplay === option.value
+            return (
+              <button
+                key={option.value}
+                role="radio"
+                aria-checked={selected}
+                onClick={() => updateSetting('pulledChangesDisplay', option.value)}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-[13px] border transition-colors',
+                  selected
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-muted/50 text-muted-foreground border-border hover:bg-accent/50'
+                )}
+                data-testid={option.testId}
+              >
+                {option.label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
       {/* Board Mode */}
       <div className="space-y-2">
         <label className="text-sm font-medium">Board Mode</label>
@@ -350,7 +455,7 @@ export function SettingsGeneral(): React.JSX.Element {
         <p className="text-xs text-muted-foreground">
           {forceBoardMode
             ? 'Set to Root branch by your organization (Force board mode)'
-            : 'When a board action sends a prompt for a ticket, automatically pin the project so its tickets appear on the pinned board. Root branch pins the base worktree; Current branch pins the worktree the session was sent on.'}
+            : 'When a prompt is sent for a ticket (a fresh one from the board, or a follow-up that puts the ticket back in progress), automatically pin the project so its tickets appear on the pinned board. Root branch pins the base worktree; Current branch pins the worktree the session was sent on.'}
         </p>
         <div className="flex gap-2" role="radiogroup" data-testid="auto-pin-mode">
           {AUTO_PIN_MODE_OPTIONS.map((option) => {
@@ -436,6 +541,35 @@ export function SettingsGeneral(): React.JSX.Element {
         </button>
       </div>
 
+      {/* Tickets that wait on an answer, first in a sorted In Progress column */}
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <label className="text-sm font-medium">Sort order</label>
+          <p className="text-xs text-muted-foreground">
+            When In Progress is sorted, show the tickets that need an answer from you first,
+            above everything else, orchestrators included. A ticket goes back to its usual
+            place once it no longer needs one.
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-checked={sortNeedsAnswerFirst}
+          onClick={() => updateSetting('sortNeedsAnswerFirst', !sortNeedsAnswerFirst)}
+          className={cn(
+            'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
+            sortNeedsAnswerFirst ? 'bg-primary' : 'bg-muted'
+          )}
+          data-testid="sort-needs-answer-first-toggle"
+        >
+          <span
+            className={cn(
+              'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
+              sortNeedsAnswerFirst ? 'translate-x-4' : 'translate-x-0'
+            )}
+          />
+        </button>
+      </div>
+
       {/* Document run tickets folded into the run's card */}
       <div className="flex items-center justify-between gap-4">
         <div>
@@ -491,6 +625,35 @@ export function SettingsGeneral(): React.JSX.Element {
             className={cn(
               'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
               cleanFinishedTicketWorktrees ? 'translate-x-4' : 'translate-x-0'
+            )}
+          />
+        </button>
+      </div>
+
+      {/* Board Assistant */}
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <label className="text-sm font-medium">Board Assistant</label>
+          <p className="text-xs text-muted-foreground">
+            Show the Board Assistant button in the corner of a project&apos;s board, and
+            &quot;New Board Assistant&quot; in the new-session menu. It opens a chat that drafts
+            tickets for the board from what you ask.
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-checked={boardAssistantEnabled}
+          onClick={() => updateSetting('boardAssistantEnabled', !boardAssistantEnabled)}
+          className={cn(
+            'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
+            boardAssistantEnabled ? 'bg-primary' : 'bg-muted'
+          )}
+          data-testid="board-assistant-enabled-toggle"
+        >
+          <span
+            className={cn(
+              'pointer-events-none block h-4 w-4 rounded-full bg-background ring-0 transition-transform',
+              boardAssistantEnabled ? 'translate-x-4' : 'translate-x-0'
             )}
           />
         </button>
@@ -839,6 +1002,59 @@ export function SettingsGeneral(): React.JSX.Element {
             )}
           />
         </button>
+      </div>
+
+      {/* Effort border */}
+      <div className="space-y-2">
+        <label className="text-sm font-medium">Effort border</label>
+        <p className="text-xs text-muted-foreground">
+          The model badge on tickets gets a border coloured by the effort level the ticket was
+          launched with. A ticket launched at your default model&apos;s effort, or with no effort
+          level recorded, keeps the plain border.
+        </p>
+        <div className="flex gap-2" role="radiogroup" data-testid="effort-border-display">
+          {EFFORT_BORDER_DISPLAY_OPTIONS.map((option) => {
+            const selected = effortBorderDisplay === option.value
+            return (
+              <button
+                key={option.value}
+                role="radio"
+                aria-checked={selected}
+                onClick={() => updateSetting('effortBorderDisplay', option.value)}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-[13px] border transition-colors',
+                  selected
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-muted/50 text-muted-foreground border-border hover:bg-accent/50'
+                )}
+                data-testid={option.testId}
+              >
+                {option.label}
+              </button>
+            )
+          })}
+        </div>
+        {effortBorderLevels.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="effort-border-legend">
+            {effortBorderLevels.map((level) => {
+              // The default model's effort gets no border on tickets, so its pill has none.
+              const isDefault = isDefaultEffort(level.variant, defaultEffort)
+              return (
+                <span
+                  key={level.variant}
+                  className={cn(
+                    ticketPillClass,
+                    'font-mono text-[9px]',
+                    !isDefault && level.className
+                  )}
+                  data-testid={`effort-border-legend-${level.variant}`}
+                >
+                  {isDefault ? `${level.label} (default)` : level.label}
+                </span>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       {/* Ticket keys */}

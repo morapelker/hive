@@ -6,8 +6,10 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BoardTopRow } from '@/components/kanban/BoardTopRow'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { useConnectionStore } from '@/stores/useConnectionStore'
 import { usePinnedStore } from '@/stores/usePinnedStore'
 import { useProjectStore } from '@/stores/useProjectStore'
+import { useWorktreeStore } from '@/stores/useWorktreeStore'
 
 type RowProps = Parameters<typeof BoardTopRow>[0]
 
@@ -34,6 +36,42 @@ const listProject = (id = 'project-1', kind?: 'git' | 'connection', name = id): 
   })
 }
 
+/** The project list of the pinned board's tests: two git projects and a connection project. */
+const listPinnedProjects = (): void => {
+  act(() => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'project-1', name: 'Checkout' },
+        { id: 'project-2', name: 'Payments' },
+        { id: 'stack', name: 'Stack', kind: 'connection' }
+      ] as never
+    })
+    useWorktreeStore.setState({
+      worktreesByProject: new Map([
+        ['project-1', [{ id: 'wt-1', project_id: 'project-1' }]],
+        ['project-2', [{ id: 'wt-2', project_id: 'project-2' }]]
+      ]) as never
+    })
+    useConnectionStore.setState({
+      connections: [
+        { id: 'instance-1', name: 'golden', saved_project_id: 'stack', members: [] },
+        { id: 'ad-hoc-1', name: 'poodle', saved_project_id: null, members: [] }
+      ] as never
+    })
+  })
+}
+
+/** What the right sidebar shows: a worktree, a connection, or nothing. */
+const selectForSidebar = (selection: { worktreeId?: string; connectionId?: string }): void => {
+  act(() => {
+    useWorktreeStore.setState({ selectedWorktreeId: selection.worktreeId ?? null })
+    useConnectionStore.setState({ selectedConnectionId: selection.connectionId ?? null })
+  })
+}
+
+const renderPinnedRow = (): ReturnType<typeof render> =>
+  renderRow({ isPinnedMode: true, pinnedProjectCount: 2 })
+
 beforeEach(() => {
   useProjectStore.setState({ projects: [] })
   usePinnedStore.setState({ pinnedProjectIds: new Set(), loaded: true })
@@ -43,6 +81,8 @@ afterEach(() => {
   cleanup()
   useProjectStore.setState({ projects: [] })
   usePinnedStore.setState({ pinnedProjectIds: new Set(), loaded: false })
+  useWorktreeStore.setState({ worktreesByProject: new Map(), selectedWorktreeId: null })
+  useConnectionStore.setState({ connections: [], selectedConnectionId: null })
 })
 
 describe('which boards have the row', () => {
@@ -91,12 +131,13 @@ describe('the project’s name', () => {
     expect(projectName()).toHaveTextContent('Stack')
   })
 
-  it('is not on the pinned board, which keeps its own label', () => {
+  it('is not the pinned board’s own: with nothing in the right sidebar it keeps its label alone', () => {
     listProject()
     // MainPane gives the pinned board no project; with one the board is still the pinned one
     for (const props of [{}, { projectId: 'project-1' }]) {
       const { unmount } = renderRow({ ...props, isPinnedMode: true, pinnedProjectCount: 1 })
       expect(queryProjectName()).toBeNull()
+      expect(screen.queryByTestId('board-row-end')).toBeNull()
       expect(screen.getAllByRole('heading')).toEqual([
         screen.getByRole('heading', { name: 'Pinned Projects (1)' })
       ])
@@ -145,5 +186,112 @@ describe('the project’s name', () => {
     renderRow()
     expect(projectName()).not.toHaveAttribute('tabindex')
     expect(projectName().querySelector('button, [tabindex]')).toBeNull()
+  })
+})
+
+describe('the pinned board’s name: the project the right sidebar shows', () => {
+  it('is the project of the selected worktree, as a heading beside the board’s label', () => {
+    listPinnedProjects()
+    selectForSidebar({ worktreeId: 'wt-2' })
+    renderPinnedRow()
+    expect(projectName()).toBe(screen.getByRole('heading', { name: 'Payments' }))
+    expect(projectName()).toHaveAttribute('title', 'Payments')
+    expect(screen.getByRole('heading', { name: 'Pinned Projects (2)' })).toBeInTheDocument()
+  })
+
+  it('follows the selection: another ticket’s worktree, then none', () => {
+    listPinnedProjects()
+    selectForSidebar({ worktreeId: 'wt-1' })
+    renderPinnedRow()
+    expect(projectName()).toHaveTextContent('Checkout')
+
+    selectForSidebar({ worktreeId: 'wt-2' })
+    expect(projectName()).toHaveTextContent('Payments')
+
+    selectForSidebar({})
+    expect(queryProjectName()).toBeNull()
+  })
+
+  it('is the worktree’s project, whatever project the sidebar on the left has selected', () => {
+    listPinnedProjects()
+    act(() => useProjectStore.setState({ selectedProjectId: 'project-1' }))
+    selectForSidebar({ worktreeId: 'wt-2' })
+    renderPinnedRow()
+    expect(projectName()).toHaveTextContent('Payments')
+    act(() => useProjectStore.setState({ selectedProjectId: null }))
+  })
+
+  it('is the connection project of a selected instance', () => {
+    listPinnedProjects()
+    selectForSidebar({ connectionId: 'instance-1' })
+    renderPinnedRow()
+    expect(projectName()).toHaveTextContent('Stack')
+  })
+
+  it('is not there for a connection that was not saved as a project', () => {
+    listPinnedProjects()
+    selectForSidebar({ connectionId: 'ad-hoc-1' })
+    renderPinnedRow()
+    expect(row()).toBeInTheDocument()
+    expect(queryProjectName()).toBeNull()
+  })
+
+  it('goes by the worktree when both are selected, as the right sidebar does', () => {
+    listPinnedProjects()
+    selectForSidebar({ worktreeId: 'wt-1', connectionId: 'instance-1' })
+    renderPinnedRow()
+    expect(projectName()).toHaveTextContent('Checkout')
+  })
+
+  it('is not there for a worktree or a project the lists no longer have', () => {
+    listPinnedProjects()
+    selectForSidebar({ worktreeId: 'gone' })
+    const { unmount } = renderPinnedRow()
+    expect(queryProjectName()).toBeNull()
+    unmount()
+
+    selectForSidebar({ worktreeId: 'wt-1' })
+    act(() => useProjectStore.setState({ projects: [] }))
+    renderPinnedRow()
+    expect(queryProjectName()).toBeNull()
+  })
+
+  it('follows a rename', () => {
+    listPinnedProjects()
+    selectForSidebar({ worktreeId: 'wt-1' })
+    renderPinnedRow()
+    act(() =>
+      useProjectStore.setState({ projects: [{ id: 'project-1', name: 'Renamed' }] as never })
+    )
+    expect(projectName()).toHaveTextContent('Renamed')
+    expect(projectName()).toHaveAttribute('title', 'Renamed')
+  })
+
+  it('sits in the middle, with an empty half at the right and no pin button', () => {
+    listPinnedProjects()
+    selectForSidebar({ worktreeId: 'wt-1' })
+    renderPinnedRow()
+
+    const start = screen.getByTestId('board-row-start')
+    const end = screen.getByTestId('board-row-end')
+    expect([...row().children]).toEqual([start, projectName(), end])
+    expect(start).toContainElement(screen.getByRole('heading', { name: 'Pinned Projects (2)' }))
+    for (const side of [start, end]) expect(side).toHaveClass('flex-1', 'basis-0')
+    expect(end).toBeEmptyDOMElement()
+    expect(screen.queryByTestId('board-pin-button')).toBeNull()
+    expect(projectName()).toHaveClass('min-w-0', 'truncate')
+  })
+
+  it('is the pinned board’s alone: a project’s board names its own project', () => {
+    listPinnedProjects()
+    selectForSidebar({ worktreeId: 'wt-2' })
+    const { unmount } = renderRow({ projectId: 'project-1' })
+    expect(projectName()).toHaveTextContent('Checkout')
+    expect(screen.getByTestId('board-row-end')).toContainElement(pinButton())
+    unmount()
+
+    // A connection that was not saved as a project still has no name on its own board
+    renderRow({ connectionId: 'ad-hoc-1' })
+    expect(queryProjectName()).toBeNull()
   })
 })

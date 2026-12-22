@@ -67,8 +67,8 @@ export interface ConnectSwitcherProjectsOptions {
  * the base branch of every project that gets a new worktree is pulled first, each pull a step
  * of its own, and a pull that fails stops there with nothing created. Off, nothing is pulled.
  *
- * The Pinned Board is left, as when a project is opened from the switcher, so the user ends up
- * looking at the connection.
+ * The Pinned Board is left and a ticket that is open is closed, as when a project is opened from
+ * the switcher, so the user ends up looking at the connection.
  *
  * Resolves to the new connection's id, or null when it was not created.
  */
@@ -84,6 +84,9 @@ export async function connectSwitcherProjects(
     options.onError?.(`Failed to create connection: ${message}`)
     return null
   }
-  if (connectionId) useKanbanStore.getState().closePinnedBoard()
+  if (connectionId) {
+    useKanbanStore.getState().closePinnedBoard()
+    useKanbanStore.getState().setSelectedTicketId(null)
+  }
   return connectionId
 }

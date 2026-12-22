@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastWarning: vi.fn(),
   setSessionApiError: vi.fn(),
+  clearSessionApiError: vi.fn(),
   setSessionLaunchState: vi.fn(),
   launchStateBySession: {} as Record<string, string>,
   setSessionBackgroundWork: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock('@/stores/useWorktreeStatusStore', () => ({
       sessionStatuses: mocks.sessionStatuses,
       setSessionStatus: mocks.setSessionStatus,
       setSessionApiError: mocks.setSessionApiError,
+      clearSessionApiError: mocks.clearSessionApiError,
       setSessionLaunchState: mocks.setSessionLaunchState,
       launchStateBySession: mocks.launchStateBySession,
       setSessionBackgroundWork: mocks.setSessionBackgroundWork
@@ -858,8 +860,11 @@ describe('useClaudeCliStatusListener — API errors', () => {
     mocks.toastError.mockClear()
     mocks.setSessionStatus.mockClear()
     mocks.setSessionApiError.mockClear()
+    mocks.clearSessionApiError.mockClear()
     mocks.sessionById.clear()
     mocks.lastSendMode.clear()
+    mocks.modeBySession.clear()
+    mocks.sessionStatuses = {}
     subscribedApiError = null
     mocks.onClaudeCliApiError.mockImplementation((callback: (payload: ApiErrorPayload) => void) => {
       subscribedApiError = callback
@@ -938,6 +943,86 @@ describe('useClaudeCliStatusListener — API errors', () => {
       hookEventName: 'StopFailure',
       hookPath: 'stop',
       apiError: 'server_error'
+    })
+  })
+
+  describe('clearing the error mark', () => {
+    const SESSION = 'hive-session-1'
+
+    function mountWithStatus(): void {
+      mocks.onClaudeCliStatus.mockImplementation(
+        (callback: (payload: SubscribedPayload) => void) => {
+          subscribedStatus = callback
+          return () => {}
+        }
+      )
+      renderHook(() => useClaudeCliStatusListener())
+    }
+
+    // Every way the CLI says "at work again". Only the first carries the prompt
+    // hook: main dedups same-status publishes, so a session that a tool hook
+    // already moved to 'working' never sends it.
+    it.each<[string, SubscribedPayload['status'], SubscribedPayload['metadata']]>([
+      ['a submitted prompt', 'working', { hookEventName: 'UserPromptSubmit', hookPath: 'start' }],
+      ['a tool call of a resumed turn', 'working', { hookEventName: 'PostToolUse', hookPath: 'tool', toolName: 'Bash' }],
+      ['a failed tool call of a resumed turn', 'working', { hookEventName: 'PostToolUseFailure', hookPath: 'tool', toolName: 'Bash' }],
+      ['a background task waking the session', 'working', { hookEventName: 'UserPromptSubmit', hookPath: 'start', taskNotification: true }],
+      ['a plan approved in the terminal', 'working', { hookEventName: 'PostToolUse', hookPath: 'tool', toolName: 'ExitPlanMode' }],
+      ['codex at work by its title', 'working', { reason: 'codex_title_working' }],
+      ['a codex question answered', 'working', { reason: 'codex_title_action_resolved' }],
+      ['a prompt submitted in plan mode', 'planning', { hookEventName: 'UserPromptSubmit', hookPath: 'start' }],
+      ['a plan followup read from the transcript', 'planning', { reason: 'claude_cli_plan_followup' }],
+      ['a working publish with no metadata', 'working', undefined]
+    ])('drops the mark on %s', (_name, status, metadata) => {
+      mountWithStatus()
+
+      subscribedStatus?.({ sessionId: SESSION, status, ...(metadata ? { metadata } : {}) })
+
+      expect(mocks.clearSessionApiError).toHaveBeenCalledExactlyOnceWith(SESSION)
+    })
+
+    it('drops the mark before the status is written, so nobody sees a working session still marked', () => {
+      mountWithStatus()
+
+      subscribedStatus?.({
+        sessionId: SESSION,
+        status: 'working',
+        metadata: { hookEventName: 'PostToolUse', hookPath: 'tool', toolName: 'Bash' }
+      })
+
+      expect(mocks.clearSessionApiError.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.setSessionStatus.mock.invocationCallOrder[0]
+      )
+    })
+
+    it('drops the mark on a background wake-up that leaves a waiting plan in place', () => {
+      mocks.sessionStatuses = { [SESSION]: { status: 'plan_ready' } }
+      mountWithStatus()
+
+      subscribedStatus?.({
+        sessionId: SESSION,
+        status: 'working',
+        metadata: { hookEventName: 'UserPromptSubmit', hookPath: 'start', taskNotification: true }
+      })
+
+      expect(mocks.setSessionStatus).not.toHaveBeenCalled()
+      expect(mocks.clearSessionApiError).toHaveBeenCalledExactlyOnceWith(SESSION)
+    })
+
+    it.each<[SubscribedPayload['status'], SubscribedPayload['metadata']]>([
+      ['completed', { hookEventName: 'StopFailure', hookPath: 'stop', apiError: 'server_error' }],
+      ['completed', { hookEventName: 'Stop', hookPath: 'stop' }],
+      ['completed', { reason: 'pty_exit' }],
+      ['unread', undefined],
+      ['answering', { hookEventName: 'PreToolUse', hookPath: 'tool', toolName: 'AskUserQuestion' }],
+      ['permission', { hookEventName: 'PermissionRequest', hookPath: 'permission', toolName: 'Bash' }],
+      ['plan_ready', { hookEventName: 'PreToolUse', hookPath: 'tool', toolName: 'ExitPlanMode' }]
+    ])('keeps the mark on %s (%o): the session is not at work', (status, metadata) => {
+      mountWithStatus()
+
+      subscribedStatus?.({ sessionId: SESSION, status, ...(metadata ? { metadata } : {}) })
+
+      expect(mocks.clearSessionApiError).not.toHaveBeenCalled()
     })
   })
 })

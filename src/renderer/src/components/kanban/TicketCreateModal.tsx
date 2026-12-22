@@ -114,21 +114,29 @@ export function TicketCreateModal({
 
   const isMultiProjectMode = isConnectionMode || !!isPinnedMode
   const availableProjects = isConnectionMode ? connectionProjects : pinnedProjects
-  // Pinned board: default to the project used for the last created ticket (if still pinned)
+  // Pinned board: default to the project selected in the left sidebar, then to the project of
+  // the last created ticket (each only while it is pinned), then to the first of the list.
+  // The sidebar's project is read as the main pane reads it (MainPane): a selected connection
+  // stands for the connection project it is an instance of, and with one selected the project
+  // selected before it does not count.
+  const sidebarSelectedProjectId = useProjectStore((s) => s.selectedProjectId)
+  const sidebarSelectedConnectionId = useConnectionStore((s) => s.selectedConnectionId)
+  const sidebarProjectId = sidebarSelectedConnectionId
+    ? (connections.find((c) => c.id === sidebarSelectedConnectionId)?.saved_project_id ?? null)
+    : sidebarSelectedProjectId
   const pinnedBoardLastCreateProjectId = useKanbanStore((s) => s.pinnedBoardLastCreateProjectId)
   const setPinnedBoardLastCreateProjectId = useKanbanStore(
     (s) => s.setPinnedBoardLastCreateProjectId
   )
   const initialSelectedProjectId = useMemo(() => {
-    if (
-      isPinnedMode &&
-      pinnedBoardLastCreateProjectId &&
-      availableProjects.some((p) => p.id === pinnedBoardLastCreateProjectId)
-    ) {
-      return pinnedBoardLastCreateProjectId
+    if (isPinnedMode) {
+      const preferred = [sidebarProjectId, pinnedBoardLastCreateProjectId].find(
+        (id) => !!id && availableProjects.some((p) => p.id === id)
+      )
+      if (preferred) return preferred
     }
     return availableProjects[0]?.id ?? ''
-  }, [isPinnedMode, pinnedBoardLastCreateProjectId, availableProjects])
+  }, [isPinnedMode, sidebarProjectId, pinnedBoardLastCreateProjectId, availableProjects])
   const isDirty =
     title.trim().length > 0 ||
     description.trim().length > 0 ||

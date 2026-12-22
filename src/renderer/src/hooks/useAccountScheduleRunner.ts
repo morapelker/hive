@@ -11,8 +11,9 @@ import {
 } from '@/stores/useUsageStore'
 import {
   useAccountScheduleStore,
+  autoSwitchThresholds,
   getActiveUsagePercent,
-  getAutoSwitchUsagePercent,
+  getAutoSwitchReading,
   computeSweepExclusions,
   AUTO_SWITCH_SWEEP_MAX_AGE_MS
 } from '@/stores/useAccountScheduleStore'
@@ -51,27 +52,57 @@ const IMMINENT_THRESHOLD_REFRESH_MS = 60_000
 // EARLY_USAGE_REFRESH_FLOOR_MS so this can never hammer the endpoint).
 const PREDICTOR_BAND_PERCENT = 15
 
-/** Threshold of the armed usage-based switch (auto-switch or usage schedule), if any. */
-function armedUsageThresholdPercent(provider: UsageProvider): number | null {
+/**
+ * What the armed usage-based switch (auto-switch or a usage schedule)
+ * compares: a utilization and the threshold it is held to.
+ */
+interface ArmedUsageReading {
+  /** Null when no fresh usage data is available. */
+  percent: number | null
+  thresholdPercent: number
+  /**
+   * Which usage window the pair describes. Auto-switch with split thresholds
+   * watches the window nearest its own threshold, and that can move between
+   * the 5-hour and the weekly windows; a usage schedule, and auto-switch with
+   * one shared threshold, read the highest bar against one threshold: 'any'.
+   */
+  window: 'fiveHour' | 'weekly' | 'any'
+}
+
+/**
+ * The armed usage-based switch's reading, or null when none is armed. For
+ * auto-switch this is the window nearest its threshold — the 5-hour or the
+ * weekly one, whichever comes first (and it may ignore Fable).
+ */
+function armedUsageReading(provider: UsageProvider): ArmedUsageReading | null {
   const { autoSwitch, schedules } = useAccountScheduleStore.getState()
   const auto = autoSwitch[provider]
-  if (auto) return auto.thresholdPercent
+  if (auto) {
+    const reading = getAutoSwitchReading(provider)
+    if (!reading) return { percent: null, thresholdPercent: auto.thresholdPercent, window: 'any' }
+    return {
+      percent: reading.percent,
+      thresholdPercent: reading.thresholdPercent,
+      // One shared threshold: the reading is the highest bar, whichever
+      // window that is — exactly what a usage schedule reads.
+      window: auto.weeklyThresholdPercent === undefined ? 'any' : reading.group
+    }
+  }
   const schedule = schedules[provider]
-  if (schedule?.mode === 'usage') return schedule.thresholdPercent
+  if (schedule?.mode === 'usage' && schedule.thresholdPercent !== null) {
+    return {
+      percent: getActiveUsagePercent(provider),
+      thresholdPercent: schedule.thresholdPercent,
+      window: 'any'
+    }
+  }
   return null
 }
 
-/** The utilization the armed switch compares against its threshold (auto-switch may ignore Fable). */
-function armedUsagePercent(provider: UsageProvider): number | null {
-  return useAccountScheduleStore.getState().autoSwitch[provider]
-    ? getAutoSwitchUsagePercent(provider)
-    : getActiveUsagePercent(provider)
-}
-
 function usageRefreshIntervalMs(provider: UsageProvider): number {
-  const threshold = armedUsageThresholdPercent(provider)
-  if (threshold === null) return SESSION_USAGE_REFRESH_MS
-  const percent = armedUsagePercent(provider)
+  const armed = armedUsageReading(provider)
+  if (armed === null) return SESSION_USAGE_REFRESH_MS
+  const { percent, thresholdPercent: threshold } = armed
   if (percent === null || percent < threshold - NEAR_THRESHOLD_MARGIN_PERCENT) {
     return SESSION_USAGE_REFRESH_MS
   }
@@ -156,6 +187,7 @@ export function nextUsageRefreshAt(provider: UsageProvider): number | null {
 const predictor = createPredictorState()
 let tallyInFlight = false
 let lastAnchoredUsage: unknown = null
+let lastAnchoredWindow: ArmedUsageReading['window'] | null = null
 let lastSeenSwitchedAt: number | null = null
 
 // When the last auto-switch pre-warm sweep settled, per provider — the
@@ -167,6 +199,7 @@ export function __resetAccountScheduleRunnerForTests(): void {
   resetPredictorState(predictor)
   tallyInFlight = false
   lastAnchoredUsage = null
+  lastAnchoredWindow = null
   lastSeenSwitchedAt = null
   delete lastAttemptAt.anthropic
   delete lastAttemptAt.openai
@@ -175,10 +208,11 @@ export function __resetAccountScheduleRunnerForTests(): void {
 }
 
 async function maintainBurnRatePredictor(): Promise<void> {
-  const threshold = armedUsageThresholdPercent('anthropic')
-  if (threshold === null) {
+  const armed = armedUsageReading('anthropic')
+  if (armed === null) {
     resetPredictorState(predictor)
     lastAnchoredUsage = null
+    lastAnchoredWindow = null
     return
   }
   // Any account switch invalidates everything the predictor knows — the
@@ -195,8 +229,9 @@ async function maintainBurnRatePredictor(): Promise<void> {
   }
 
   if (!providersWithRunningSessions().has('anthropic')) return
-  const percent = armedUsagePercent('anthropic')
-  if (percent === null || percent < threshold - PREDICTOR_BAND_PERCENT) return
+  if (armed.percent === null || armed.percent < armed.thresholdPercent - PREDICTOR_BAND_PERCENT) {
+    return
+  }
   if (tallyInFlight) return
 
   tallyInFlight = true
@@ -220,6 +255,26 @@ async function maintainBurnRatePredictor(): Promise<void> {
     return
   }
 
+  // Re-read the armed reading AFTER the tally await: a fetch completing
+  // during the disk scan replaced the usage object (and the user may have
+  // changed or disarmed the switch) — anchoring the new object at the
+  // pre-await percent would bake a stale baseline in for good
+  // (lastAnchoredUsage advances, so the correct percent never anchors).
+  const current = armedUsageReading('anthropic')
+  if (current === null) return
+
+  // Split auto-switch thresholds: the watched window moved between the
+  // 5-hour and the weekly one (their distances to their thresholds crossed,
+  // or the user changed a threshold). The anchor's percent and the
+  // percent-per-token ratio describe the OTHER window — a weekly window moves
+  // far less per token than a 5-hour one, so carrying the ratio over would
+  // mispredict. Start clean on the new window.
+  if (lastAnchoredWindow !== null && current.window !== lastAnchoredWindow) {
+    resetPredictorState(predictor)
+    lastAnchoredUsage = null
+    lastAnchoredWindow = null
+  }
+
   const now = Date.now()
   recordTallySample(predictor, { at: now, weighted })
 
@@ -235,18 +290,14 @@ async function maintainBurnRatePredictor(): Promise<void> {
   // fetch no matter what happened in between.
   const usageStore = useUsageStore.getState()
   if (usageStore.anthropicUsage !== lastAnchoredUsage) {
-    // Re-read the percent AFTER the tally await: a fetch completing during
-    // the disk scan replaced the usage object, and anchoring the new object
-    // at the pre-await percent would bake a stale baseline in for good
-    // (lastAnchoredUsage advances, so the correct percent never anchors).
-    const anchorPercent = armedUsagePercent('anthropic')
-    if (anchorPercent !== null) {
+    if (current.percent !== null) {
       recordAnchor(
         predictor,
-        { percent: anchorPercent, weighted, at: now },
+        { percent: current.percent, weighted, at: now },
         { fromFetch: usageStore.anthropicUsageFromFetch }
       )
       lastAnchoredUsage = usageStore.anthropicUsage
+      lastAnchoredWindow = current.window
     }
   }
 
@@ -265,7 +316,7 @@ async function maintainBurnRatePredictor(): Promise<void> {
   if (nextAt === null) return
   if (
     !shouldRefreshEarly(predictor, {
-      thresholdPercent: threshold,
+      thresholdPercent: current.thresholdPercent,
       nextScheduledRefreshAt: Math.max(nextAt, now)
     })
   ) {
@@ -302,14 +353,18 @@ function prewarmAutoSwitchCandidates(): void {
   for (const provider of running) {
     const auto = useAccountScheduleStore.getState().autoSwitch[provider]
     if (!auto) continue
-    const percent = getAutoSwitchUsagePercent(provider)
-    if (percent === null || percent < auto.thresholdPercent - NEAR_THRESHOLD_MARGIN_PERCENT) {
+    // The window nearest its threshold decides, as it does for the switch.
+    const reading = getAutoSwitchReading(provider)
+    if (
+      reading === null ||
+      reading.percent < reading.thresholdPercent - NEAR_THRESHOLD_MARGIN_PERCENT
+    ) {
       continue
     }
     // At/above the threshold the switch is due NOW: checkSchedules' own
     // trigger-time sweep owns the provider, and a pre-warm started in the
     // same tick would mark it refreshing and make that sweep skip its round.
-    if (percent >= auto.thresholdPercent) continue
+    if (reading.percent >= reading.thresholdPercent) continue
     const lastPrewarm = lastPrewarmAt[provider]
     if (lastPrewarm !== undefined && Date.now() - lastPrewarm < AUTO_SWITCH_SWEEP_MAX_AGE_MS) {
       continue
@@ -321,7 +376,7 @@ function prewarmAutoSwitchCandidates(): void {
     const accountState = useAccountStore.getState()
     const activeEmail =
       provider === 'anthropic' ? accountState.anthropicEmail : accountState.openaiEmail
-    const exclusions = computeSweepExclusions(provider, auto.thresholdPercent, activeEmail)
+    const exclusions = computeSweepExclusions(provider, autoSwitchThresholds(auto), activeEmail)
     // The throttle is stamped when the sweep SETTLES (not when it starts), so
     // every row it fetched has aged past the window by the next pre-warm and
     // is fetched again rather than fresh-skipped for a second window. A

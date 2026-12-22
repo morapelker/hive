@@ -956,12 +956,31 @@ describe('git ops RPC mocked provider', () => {
       })
     )
 
-    expect(pull).toHaveBeenCalledWith('/repo', 'origin', 'main', true)
+    expect(pull).toHaveBeenCalledWith('/repo', 'origin', 'main', true, undefined)
     expect(response).toEqual({
       id: 'git-pull-1',
       ok: true,
       value: { success: true, updated: true }
     })
+  })
+
+  it('passes gitOps.pull its configureStrategy flag', async () => {
+    const pull = vi.fn(() => Effect.succeed({ success: true, updated: true }))
+    const service = { pull } as unknown as GitOpsRpcService
+    const router = makeRpcRouter({
+      eventBus: makeEventBus(),
+      gitOps: service
+    })
+
+    await Effect.runPromise(
+      router.handle({
+        id: 'git-pull-configure',
+        method: 'gitOps.pull',
+        params: { worktreePath: '/repo', configureStrategy: true }
+      })
+    )
+
+    expect(pull).toHaveBeenCalledWith('/repo', undefined, undefined, undefined, true)
   })
 
   it('validates gitOps.pull params before calling the provider service', async () => {

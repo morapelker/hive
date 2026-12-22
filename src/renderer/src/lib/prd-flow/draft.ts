@@ -21,6 +21,13 @@ export interface SavePrdFlowDraftInput {
   prompt: string
   research: boolean
   clarify: boolean
+  /** What the person adds to the end of the tasks prompt; empty for nothing. */
+  tasksSuffix: string
+  /**
+   * "Remember it for future PRD flows" in the form: true makes this suffix the one every new
+   * form opens with, false forgets the remembered one, absent leaves it as it is.
+   */
+  rememberTasksSuffix?: boolean
   /** The agent and model chosen in the form; null = the app's default launch. */
   launch: DocumentRunLaunchConfig | null
   /** The ticket of the draft that is saved again; absent for a new draft. */
@@ -61,6 +68,7 @@ export async function savePrdFlowDraft(
 ): Promise<SavePrdFlowDraftResult> {
   const name = input.name.trim()
   const prompt = input.prompt.trim()
+  const tasksSuffix = input.tasksSuffix.trim()
   if (!name) return { ok: false, error: 'Give the ticket a name.' }
   if (!prdFlowPrefix(name)) {
     return { ok: false, error: 'The name needs at least one letter or digit.' }
@@ -112,12 +120,16 @@ export async function savePrdFlowDraft(
     prompt,
     research: input.research,
     clarify: input.clarify,
+    tasksSuffix,
     launch: input.launch,
     createdAt,
     updatedAt: now
   })
   // The next form opens on the same agent and model (null: the app's default).
   store.setLaunchPref(input.launch)
+  if (input.rememberTasksSuffix !== undefined) {
+    store.setTasksSuffixPref(input.rememberTasksSuffix ? tasksSuffix : '')
+  }
   return { ok: true, ticketId }
 }
 
@@ -141,6 +153,7 @@ export async function launchSavedPrdFlowDraft(ticketId: string): Promise<void> {
       prompt: draft.prompt,
       research: draft.research,
       clarify: draft.clarify,
+      tasksSuffix: draft.tasksSuffix,
       launch: draft.launch,
       ticketId
     })

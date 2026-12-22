@@ -459,6 +459,17 @@
 }
 
 /* Marquee scroll animation for overflow text on hover */
+/* The hairline under the pulled files (PulledChanges) that runs out as their list is about
+   to fold itself into one line. */
+@keyframes pulled-changes-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
 @keyframes marquee-scroll {
   0%,
   20% {
@@ -629,6 +640,75 @@
 }
 .ticket-elite-ornament[data-look='green'] {
   filter: hue-rotate(85deg) saturate(1.1) brightness(0.98) drop-shadow(0 1px 1px #0009);
+}
+
+/* ⌘ + middle-click (or ⌥ / ⌘ / Ctrl + right-click) on a ticket pulls the base branch of its project
+   (TicketBasePullLedger): the
+   band at the card's foot opens with the pull and closes after its result was shown, taking
+   the card's height with it. `--ticket-pull-bleed` is the card's bottom padding, which the
+   band covers when it is the last thing on the card. Off under prefers-reduced-motion. */
+.ticket-pull-ledger {
+  display: grid;
+  grid-template-rows: 1fr;
+  margin-bottom: var(--ticket-pull-bleed, 0px);
+  animation: ticket-pull-ledger-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ticket-pull-ledger[data-phase='leaving'] {
+  animation: ticket-pull-ledger-out 240ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+@keyframes ticket-pull-ledger-in {
+  from {
+    grid-template-rows: 0fr;
+    margin-bottom: 0;
+    opacity: 0;
+  }
+}
+@keyframes ticket-pull-ledger-out {
+  to {
+    grid-template-rows: 0fr;
+    margin-bottom: 0;
+    opacity: 0;
+  }
+}
+/* What a repository got comes in on a small rise, in place of its spinner */
+.ticket-pull-status {
+  animation: ticket-pull-status-in 220ms ease-out;
+}
+@keyframes ticket-pull-status-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticket-pull-ledger,
+  .ticket-pull-ledger[data-phase='leaving'],
+  .ticket-pull-status {
+    animation: none;
+  }
+}
+
+/* A ticket whose session waits for a permission (TicketPermissionGutter): the icon in the
+   gutter on the card's right edge swells and brightens. Compositor-only (transform and
+   opacity) and off under prefers-reduced-motion. */
+@keyframes ticket-permission-nudge {
+  0%,
+  100% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+.ticket-permission-icon {
+  animation: ticket-permission-nudge 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticket-permission-icon {
+    animation: none;
+  }
 }
 
 /* Pulse wave (worktree "working" indicator) — scrolls the repeating wave left.

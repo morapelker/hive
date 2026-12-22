@@ -56,6 +56,7 @@ export function makeFlow(overrides: Partial<PrdFlow> = {}): PrdFlow {
     prompt: 'Add a code mode to the editor.',
     research: true,
     clarify: true,
+    tasksSuffix: '',
     launch: {
       sdk: 'claude-code-cli',
       model: { providerID: 'anthropic', modelID: 'opus' },

@@ -164,8 +164,12 @@ export interface ClaudeCliStatusPayload {
     pendingMonitors?: number
     /** Main-agent Stop with monitors pending: what each one watches, as the agent described it. */
     monitors?: string[]
-    /** Main-agent Stop: scheduled wakeups at stop time. */
+    /** Main-agent Stop: the scheduled wakeups that hold the session open (due within the hour). */
     pendingWakeups?: number
+    /** Main-agent Stop: scheduled wakeups due later than that, ignored for completion. */
+    laterWakeups?: number
+    /** Main-agent Stop: when the first of `pendingWakeups` is scheduled to fire (epoch ms). */
+    nextWakeupAt?: number
     /** Main-agent Stop: background shells still running that were ignored for completion. */
     ignoredShells?: number
   }
@@ -322,9 +326,10 @@ function buildStatusMetadata(
   }
 
   // Completion vs pause: a main-agent Stop is the real end of the work unless
-  // claude reports something that will wake it again — a subagent/workflow,
-  // a Monitor watch, or a scheduled wakeup. Plain background shells (dev
-  // servers the agent left running) do not hold the session open. Monitors
+  // claude reports something that will wake it again soon — a subagent/workflow,
+  // a Monitor watch, or a scheduled wakeup due within the hour. Plain background
+  // shells (dev servers the agent left running) and wakeups booked for later do
+  // not hold the session open. Monitors
   // are listed as shells on the body, so the tracker's monitor ids tell them
   // apart. Codex hooks are adapted from a different lifecycle and never
   // carry these arrays.
@@ -336,6 +341,10 @@ function buildStatusMetadata(
     metadata.pendingTasks = completion.pendingTasks
     metadata.pendingMonitors = completion.pendingMonitors
     metadata.pendingWakeups = completion.pendingWakeups
+    metadata.laterWakeups = completion.laterWakeups
+    if (completion.nextWakeupAt !== null) {
+      metadata.nextWakeupAt = completion.nextWakeupAt
+    }
     metadata.ignoredShells = completion.ignoredShells
     if (completion.pendingMonitors > 0) {
       metadata.monitors = getClaudeCliMonitorDescriptions(sessionId)

@@ -1,120 +1,71 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 import { ArrowUpCircle, ArrowDownCircle, Loader2 } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { useGitStore } from '@/stores/useGitStore'
+import {
+  describeMemberFailures,
+  pullAllConnectionMembers,
+  runOnConnectionMembers,
+  setConnectionGitBusy,
+  trackedConnectionMembers,
+  useConnectionGitBusyStore,
+  type ConnectionGitMember
+} from '@/lib/connection-push-pull'
 import { cn } from '@/lib/utils'
 
-interface ConnectionPushPullMember {
-  worktree_path: string
-  project_name: string
-}
-
 interface ConnectionPushPullProps {
-  members: ConnectionPushPullMember[]
+  members: ConnectionGitMember[]
   className?: string
-}
-
-type MemberResult = { member: ConnectionPushPullMember; success: boolean; error?: string }
-
-function describeFailures(failures: MemberResult[]): string {
-  return failures
-    .map((f) => `${f.member.project_name}: ${f.error || 'unknown error'}`)
-    .join('\n')
 }
 
 /**
  * Push/Pull controls for a connection: runs the operation against every member
  * worktree path (each member's checked-out branch), just like the single-worktree
- * GitPushPull does for a normal project.
+ * GitPushPull does for a normal project. The pull shortcut starts the same "Pull all"
+ * (lib/connection-push-pull.ts), so what is running is read from there.
  */
 export function ConnectionPushPull({
   members,
   className
 }: ConnectionPushPullProps): React.JSX.Element | null {
   const push = useGitStore((s) => s.push)
-  const pull = useGitStore((s) => s.pull)
   const branchInfoByWorktree = useGitStore((s) => s.branchInfoByWorktree)
-  const [isPushingAll, setIsPushingAll] = useState(false)
-  const [isPullingAll, setIsPullingAll] = useState(false)
+  const isPushingAll = useConnectionGitBusyStore((s) => s.push)
+  const isPullingAll = useConnectionGitBusyStore((s) => s.pull)
 
   const { ahead, behind, trackedMembers } = useMemo(() => {
     let ahead = 0
     let behind = 0
-    const trackedMembers: ConnectionPushPullMember[] = []
     for (const member of members) {
       const info = branchInfoByWorktree.get(member.worktree_path)
       ahead += info?.ahead || 0
       behind += info?.behind || 0
-      if (info?.tracking) trackedMembers.push(member)
     }
+    const trackedMembers = trackedConnectionMembers(members, branchInfoByWorktree)
     return { ahead, behind, trackedMembers }
   }, [members, branchInfoByWorktree])
 
-  const runAll = useCallback(
-    async (
-      targets: ConnectionPushPullMember[],
-      op: (worktreePath: string) => Promise<{ success: boolean; error?: string }>
-    ): Promise<MemberResult[]> => {
-      const results: MemberResult[] = []
-      for (const member of targets) {
-        try {
-          const result = await op(member.worktree_path)
-          results.push({ member, success: result.success, error: result.error })
-        } catch (error) {
-          results.push({
-            member,
-            success: false,
-            error: error instanceof Error ? error.message : String(error)
-          })
-        }
-      }
-      return results
-    },
-    []
-  )
-
   const handlePushAll = useCallback(async () => {
     if (members.length === 0) return
-    setIsPushingAll(true)
+    setConnectionGitBusy('push', true)
     try {
-      const results = await runAll(members, (p) => push(p))
+      const results = await runOnConnectionMembers(members, (p) => push(p))
       const failures = results.filter((r) => !r.success)
       if (failures.length === 0) {
         toast.success(`Pushed ${results.length} repo${results.length === 1 ? '' : 's'}`)
       } else {
         toast.error(
           `Push failed for ${failures.length} of ${results.length} repo${results.length === 1 ? '' : 's'}`,
-          { description: describeFailures(failures) }
+          { description: describeMemberFailures(failures) }
         )
       }
     } finally {
-      setIsPushingAll(false)
+      setConnectionGitBusy('push', false)
     }
-  }, [members, push, runAll])
+  }, [members, push])
 
-  const handlePullAll = useCallback(async () => {
-    if (trackedMembers.length === 0) return
-    setIsPullingAll(true)
-    try {
-      const results = await runAll(trackedMembers, (p) => pull(p))
-      const failures = results.filter((r) => !r.success)
-      const skipped = members.length - trackedMembers.length
-      if (failures.length === 0) {
-        toast.success(`Pulled ${results.length} repo${results.length === 1 ? '' : 's'}`, {
-          description:
-            skipped > 0 ? `${skipped} repo${skipped === 1 ? '' : 's'} without upstream skipped` : undefined
-        })
-      } else {
-        toast.error(
-          `Pull failed for ${failures.length} of ${results.length} repo${results.length === 1 ? '' : 's'}`,
-          { description: describeFailures(failures) }
-        )
-      }
-    } finally {
-      setIsPullingAll(false)
-    }
-  }, [members.length, trackedMembers, pull, runAll])
+  const handlePullAll = useCallback(() => pullAllConnectionMembers(members), [members])
 
   if (members.length === 0) return null
 

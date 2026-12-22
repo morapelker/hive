@@ -94,7 +94,8 @@ export function getModelVariantKeys(model: Pick<ModelInfo, 'variants'>): string[
 export const ULTRACODE_VARIANT = 'ultracode'
 
 /** claude's `ultracode` and codex's `ultra` are the special top-tier launch
- * modes; UI surfaces give them a shared violet accent. */
+ * modes; UI surfaces give them a shared violet accent (the ticket model badge's
+ * border follows it, within its per-effort palette: see effort-border.ts). */
 export function isUltraVariant(variant: string | null | undefined): boolean {
   return variant === ULTRACODE_VARIANT || variant === 'ultra'
 }

@@ -15,6 +15,7 @@ import {
 import { useAccountStore, useUsageStore } from '@/stores'
 import { useLoginStore } from '@/stores/useLoginStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { selectQueuedSignInRunning, useSignInQueueStore } from '@/stores/useSignInQueueStore'
 import {
   AUTO_SIGN_IN_CODE_TIMEOUT_MAX_SECONDS,
   AUTO_SIGN_IN_CODE_TIMEOUT_MIN_SECONDS,
@@ -24,7 +25,9 @@ import {
   type AutoSignInSettings
 } from '@shared/types/settings'
 import { Switch } from '@/components/ui/switch'
+import { RefreshSignInsControl } from './RefreshSignIns'
 import { ShuffleOffIcon } from './ShuffleOffIcon'
+import { SignInQueueSection } from './SignInQueueSection'
 import { isExcludedFromAutoSwitch, useAccountScheduleStore } from '@/stores/useAccountScheduleStore'
 import { accountApi } from '@/api/account-api'
 import { createHiveAccountShare } from '@/api/hive-enterprise/client'
@@ -65,6 +68,9 @@ import openaiIcon from '@/assets/model-icons/openai.svg'
 const PROVIDERS: UsageProvider[] = ['anthropic', 'openai']
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** Why "Add account" and "Sign in again" wait while the sign-in queue is at work. */
+const QUEUED_SIGN_IN_RUNNING_TITLE = 'A sign-in refresh is running'
 
 /**
  * Settings for the automated Claude sign-in: when enabled, "Sign in again" and
@@ -244,18 +250,26 @@ function AutoSignInSettingsBlock(): React.JSX.Element {
 function AddAccountEmailDialog({
   open,
   onOpenChange,
-  onSubmit
+  onSubmit,
+  blockedReason
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onSubmit: (email: string) => void
+  /**
+   * Why no sign-in can start right now, when none can. The reason can arise while this dialog
+   * is open: a queued sign-in starts behind it and takes the one sign-in slot. The dialog then
+   * stays, with the email typed so far, and submits once the reason is gone.
+   */
+  blockedReason?: string
 }): React.JSX.Element {
   const [email, setEmail] = useState('')
   const normalized = email.trim().toLowerCase()
   const valid = EMAIL_PATTERN.test(normalized)
 
   const submit = (): void => {
-    if (!valid) return
+    // The button and the Enter key both end here
+    if (!valid || blockedReason) return
     onSubmit(normalized)
     onOpenChange(false)
     setEmail('')
@@ -289,11 +303,17 @@ function AddAccountEmailDialog({
             if (event.key === 'Enter') submit()
           }}
         />
+        {blockedReason && (
+          // A line of its own: a disabled button shows no title
+          <p className="text-xs text-muted-foreground" data-testid="add-account-email-blocked">
+            {blockedReason}. You can sign in when it has finished.
+          </p>
+        )}
         <DialogFooter>
           <Button
             size="sm"
             onClick={submit}
-            disabled={!valid}
+            disabled={!valid || blockedReason !== undefined}
             data-testid="add-account-email-submit"
           >
             Sign in
@@ -318,6 +338,11 @@ function ProviderAccountsCard({ provider }: { provider: UsageProvider }): React.
   )
   const startLogin = useLoginStore((s) => s.startLogin)
   const isLoginActive = useLoginStore((s) => s.activeLogin !== null)
+  // There is one sign-in slot for Claude and OpenAI together: while the queue signs in to an
+  // account whose sign-in is being refreshed, the sign-ins started here wait.
+  const queuedSignInRunning = useSignInQueueStore(selectQueuedSignInRunning)
+  const signInBlocked = isLoginActive || queuedSignInRunning
+  const signInBlockedTitle = queuedSignInRunning ? QUEUED_SIGN_IN_RUNNING_TITLE : undefined
   // With auto sign-in on, "Add account" needs the email up front (the driver types it).
   const autoSignInEnabled = useSettingsStore((s) => s.autoSignIn.enabled)
   const automateAddAccount = provider === 'anthropic' && autoSignInEnabled
@@ -368,32 +393,47 @@ function ProviderAccountsCard({ provider }: { provider: UsageProvider }): React.
   const confirmAccount = accounts.find((a) => a.id === confirmRemoveId) ?? null
 
   return (
-    <div className="space-y-3 rounded-md border border-border/60 p-3">
+    <div
+      className="space-y-3 rounded-md border border-border/60 p-3"
+      data-testid={`accounts-provider-${provider}`}
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-sm font-medium">
           <img src={icon} alt={label} className="h-4 w-4" />
           {label}
         </div>
-        {canAddAccount ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 text-xs"
-            disabled={isLoginActive}
-            onClick={() => (automateAddAccount ? setEmailPromptOpen(true) : startLogin(provider))}
-            data-testid={`add-account-${provider}`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add account
-          </Button>
-        ) : (
-          <span
-            className="text-xs text-muted-foreground/70 italic"
-            title="Signing in to add an account is only supported on macOS"
-          >
-            Add account requires macOS
-          </span>
-        )}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {/* Claude only: its sign-ins end after about 30 days, and auto sign-in is Claude's */}
+          {provider === 'anthropic' && canAddAccount && accounts.length > 0 && (
+            <RefreshSignInsControl />
+          )}
+          {canAddAccount ? (
+            // A disabled button takes no pointer events: the span is what shows the reason
+            <span className="inline-flex" title={signInBlockedTitle}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                disabled={signInBlocked}
+                title={signInBlockedTitle}
+                onClick={() =>
+                  automateAddAccount ? setEmailPromptOpen(true) : startLogin(provider)
+                }
+                data-testid={`add-account-${provider}`}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add account
+              </Button>
+            </span>
+          ) : (
+            <span
+              className="text-xs text-muted-foreground/70 italic"
+              title="Signing in to add an account is only supported on macOS"
+            >
+              Add account requires macOS
+            </span>
+          )}
+        </div>
       </div>
 
       {loadError && (
@@ -592,15 +632,18 @@ function ProviderAccountsCard({ provider }: { provider: UsageProvider }): React.
                     </Popover>
                   )}
                   {(isExpired || sessionEndingSoon) && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => startLogin(provider, account.email)}
-                      disabled={isLoginActive}
-                    >
-                      Sign in again
-                    </Button>
+                    <span className="inline-flex" title={signInBlockedTitle}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => startLogin(provider, account.email)}
+                        disabled={signInBlocked}
+                        title={signInBlockedTitle}
+                      >
+                        Sign in again
+                      </Button>
+                    </span>
                   )}
                   <Button
                     variant="ghost"
@@ -682,12 +725,14 @@ function ProviderAccountsCard({ provider }: { provider: UsageProvider }): React.
         </AlertDialogContent>
       </AlertDialog>
 
+      {provider === 'anthropic' && <SignInQueueSection />}
       {provider === 'anthropic' && canAddAccount && <AutoSignInSettingsBlock />}
       {automateAddAccount && (
         <AddAccountEmailDialog
           open={emailPromptOpen}
           onOpenChange={setEmailPromptOpen}
           onSubmit={(email) => void startLogin(provider, email)}
+          blockedReason={signInBlockedTitle}
         />
       )}
     </div>

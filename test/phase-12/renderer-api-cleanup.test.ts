@@ -3585,7 +3585,7 @@ describe('renderer API cleanup', () => {
     expect(source).toContain("import { fileApi } from '@/api/file-api'")
     expect(handlerSource).toContain('const filePath = fileApi.getPathForFile(file)')
     expect(handlerSource).toContain(
-      "newAttachments.push({ type: 'file' as const, url: filePath, label: file.name })"
+      "added.push({ type: 'file', url: filePath, label: file.name })"
     )
     expect(handlerSource).not.toContain('window.fileOps.getPathForFile')
   })
@@ -20967,8 +20967,11 @@ describe('renderer API cleanup', () => {
     expect(pullStart).toBeGreaterThan(-1)
     expect(storeEnd).toBeGreaterThan(pullStart)
     expect(source).toContain("import { gitApi } from '@/api/git-api'")
+    expect(pullSource).toContain('await gitApi.pull(')
+    expect(pullSource).toContain('useSettingsStore.getState().autoConfigurePullStrategy')
+    // The pull made again once the pull-setup dialog was agreed to
     expect(pullSource).toContain(
-      'const result = await gitApi.pull(worktreePath, remote, branch, rebase)'
+      'result = await gitApi.pull(worktreePath, remote, branch, rebase, true)'
     )
     expect(pullSource).toContain('await get().refreshStatuses(worktreePath)')
     expect(pullSource).toContain(

@@ -136,7 +136,7 @@ describe('startLocalApiProxy', () => {
       (exchange) => exchanges.push(exchange)
     )
 
-    const body = JSON.stringify({ model: 'claude-opus-5-5', metadata: { user_id: '{}' } })
+    const body = JSON.stringify({ model: 'claude-opus-5-6', metadata: { user_id: '{}' } })
     const response = await rawRequest(
       proxy.port,
       {

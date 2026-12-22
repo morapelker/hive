@@ -40,6 +40,7 @@ import { usePrdFlowDrafts } from '@/hooks/usePrdFlowDrafts'
 import { ErrorBoundary, ErrorFallback } from '@/components/error'
 import { CreatePRModal } from '@/components/pr/CreatePRModal'
 import { ConnectionPRModal } from '@/components/pr/ConnectionPRModal'
+import { PullStrategyDialog } from '@/components/git/PullStrategyDialog'
 import { ProjectSettingsDialog } from '@/components/projects/ProjectSettingsDialog'
 import {
   DocumentRunDashboard,
@@ -68,6 +69,7 @@ import { DataProjectDialogs } from '@/components/data-projects/wizard/DataProjec
 import { PrdFlowDialog } from '@/components/prd-flow/PrdFlowDialog'
 import { DevFolderMoveHost } from '@/components/settings/dev-folder/DevFolderMoveHost'
 import { startRunningSessionsReport } from '@/lib/running-sessions-report'
+import { useSignInQueueStore } from '@/stores/useSignInQueueStore'
 
 function GlobalProjectSettings(): React.JSX.Element | null {
   const settingsProjectId = useProjectStore((s) => s.settingsProjectId)
@@ -290,6 +292,9 @@ export function AppLayout({ children }: AppLayoutProps): React.JSX.Element {
   // The backend is told which sessions run in this window: a project with one of them is not
   // moved to the dev folder.
   useEffect(() => startRunningSessionsReport(), [])
+  // The sign-ins "Refresh sign-ins" queued: followed for Settings › Accounts, and to say how
+  // each one ended wherever the person is by then
+  useEffect(() => useSignInQueueStore.getState().start(), [])
 
   const createPRWorktreeId = useGitStore((s) => s.createPRWorktreeId)
   const createPRWorktreePath = useGitStore((s) => s.createPRWorktreePath)
@@ -374,6 +379,10 @@ export function AppLayout({ children }: AppLayoutProps): React.JSX.Element {
               <ConnectionPRModal connectionId={connectionPRConnectionId} />
             </ErrorBoundary>
           )}
+          {/* Asked by any pull that git refused for want of a pull strategy. */}
+          <ErrorBoundary componentName="PullStrategyDialog" fallback={null}>
+            <PullStrategyDialog />
+          </ErrorBoundary>
           <ErrorBoundary componentName="ImplementDocumentWizard" fallback={null}>
             <ImplementDocumentWizard />
           </ErrorBoundary>

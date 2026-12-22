@@ -70,6 +70,8 @@ export interface ClaudeCliStatusPayload {
     readonly completion?: ClaudeCliStopCompletionKind
     readonly pendingTasks?: number
     readonly pendingWakeups?: number
+    readonly laterWakeups?: number
+    readonly nextWakeupAt?: number
     readonly ignoredShells?: number
   }
 }

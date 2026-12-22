@@ -66,6 +66,7 @@ function makeDraft(overrides: Partial<PrdFlowDraft> = {}): PrdFlowDraft {
     prompt: 'Build a code mode.',
     research: true,
     clarify: true,
+    tasksSuffix: '',
     launch: null,
     createdAt: NOW - 60_000,
     updatedAt: NOW - 60_000,
@@ -79,6 +80,7 @@ const formInput = (overrides: Partial<SavePrdFlowDraftInput> = {}): SavePrdFlowD
   prompt: 'Build a code mode.',
   research: true,
   clarify: true,
+  tasksSuffix: '',
   launch: null,
   ...overrides
 })
@@ -168,6 +170,7 @@ describe('savePrdFlowDraft', () => {
         prompt: 'Build a code mode.',
         research: false,
         clarify: true,
+        tasksSuffix: '',
         launch: LAUNCH,
         createdAt: NOW,
         updatedAt: NOW
@@ -177,6 +180,34 @@ describe('savePrdFlowDraft', () => {
     expect(mocks.startPrdFlow).not.toHaveBeenCalled()
     // The next form opens on the agent and model chosen here
     expect(usePrdFlowStore.getState().launchPref).toEqual(LAUNCH)
+  })
+
+  it('keeps the tasks prompt suffix with the draft, and remembers it only when asked to', async () => {
+    usePrdFlowStore.getState().setTasksSuffixPref('keep every ticket small')
+
+    await savePrdFlowDraft(formInput({ tasksSuffix: '  name the tasks using letters\n' }))
+
+    expect(drafts()[TICKET]).toMatchObject({ tasksSuffix: 'name the tasks using letters' })
+    expect(usePrdFlowStore.getState().tasksSuffixPref).toBe('keep every ticket small')
+
+    await savePrdFlowDraft(
+      formInput({
+        ticketId: TICKET,
+        tasksSuffix: 'name the tasks using letters',
+        rememberTasksSuffix: true
+      })
+    )
+    expect(usePrdFlowStore.getState().tasksSuffixPref).toBe('name the tasks using letters')
+
+    await savePrdFlowDraft(
+      formInput({
+        ticketId: TICKET,
+        tasksSuffix: 'name the tasks using letters',
+        rememberTasksSuffix: false
+      })
+    )
+    expect(usePrdFlowStore.getState().tasksSuffixPref).toBe('')
+    expect(drafts()[TICKET]).toMatchObject({ tasksSuffix: 'name the tasks using letters' })
   })
 
   it('saves a draft whose prompt is not written yet', async () => {
@@ -289,11 +320,22 @@ describe('launchSavedPrdFlowDraft', () => {
       prompt: 'Build a code mode.',
       research: false,
       clarify: true,
+      tasksSuffix: '',
       launch: LAUNCH,
       ticketId: TICKET
     })
     expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith('PRD flow started: “Code mode”')
     expect(usePrdFlowStore.getState().dialog.open).toBe(false)
+  })
+
+  it('hands over the suffix the draft was saved with, and says nothing of remembering it', async () => {
+    seedDraft(makeDraft({ tasksSuffix: 'name the tasks using letters' }))
+
+    await launchSavedPrdFlowDraft(TICKET)
+
+    const [input] = mocks.startPrdFlow.mock.calls[0]
+    expect(input.tasksSuffix).toBe('name the tasks using letters')
+    expect(input.rememberTasksSuffix).toBeUndefined()
   })
 
   it('opens the draft in the form, with the reason, when it cannot be launched yet', async () => {

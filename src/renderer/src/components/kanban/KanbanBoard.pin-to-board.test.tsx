@@ -59,6 +59,7 @@ import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useKanbanStore } from '@/stores/useKanbanStore'
 import { usePinnedStore } from '@/stores/usePinnedStore'
 import { useProjectStore } from '@/stores/useProjectStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useWorktreeStore } from '@/stores/useWorktreeStore'
 
 // The board's dependency lines and Radix's popper measure with it; jsdom has none.
@@ -149,6 +150,7 @@ const pinIcon = (): HTMLElement => screen.getByTestId('board-pin-icon')
 const pinLabel = (): HTMLElement => screen.getByTestId('board-pin-label')
 
 const initialKanban = useKanbanStore.getState()
+const initialBoardAssistantEnabled = useSettingsStore.getState().boardAssistantEnabled
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -215,6 +217,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   useKanbanStore.setState(initialKanban, true)
+  useSettingsStore.setState({ boardAssistantEnabled: initialBoardAssistantEnabled })
   useProjectStore.setState({ projects: [], selectedProjectId: null })
 })
 
@@ -285,6 +288,7 @@ describe('where it sits', () => {
   })
 
   it('leaves the board assistant button and the search bar where they were', () => {
+    useSettingsStore.setState({ boardAssistantEnabled: true })
     useKanbanStore.setState({
       boardSearch: { ...useKanbanStore.getState().boardSearch, open: true }
     })
@@ -294,6 +298,18 @@ describe('where it sits', () => {
     expect(row()).not.toContainElement(search)
     expect(row()?.compareDocumentPosition(search)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(row()).not.toContainElement(screen.getByTestId('board-chat-launcher'))
+  })
+
+  it('shows no board assistant button while the Board Assistant setting is off', () => {
+    expect(useSettingsStore.getState().boardAssistantEnabled).toBe(false)
+    renderBoard({ projectId: 'alpha' })
+    expect(screen.queryByTestId('board-chat-launcher')).toBeNull()
+
+    act(() => useSettingsStore.setState({ boardAssistantEnabled: true }))
+    expect(screen.getByTestId('board-chat-launcher')).toBeInTheDocument()
+
+    act(() => useSettingsStore.setState({ boardAssistantEnabled: false }))
+    expect(screen.queryByTestId('board-chat-launcher')).toBeNull()
   })
 
   it('gives up its label, not its place', () => {

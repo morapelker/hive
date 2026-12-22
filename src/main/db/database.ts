@@ -16,6 +16,11 @@ import {
   parseTicketLabels,
   ticketLabelNameKey
 } from '@shared/lib/ticket-labels'
+import {
+  parseTicketShortcutTag,
+  settleTicketShortcutTag,
+  type TicketShortcutTag
+} from '@shared/lib/ticket-shortcut-tag'
 import type { SessionProfilerTicket } from '@shared/types/session-profiler'
 import { formatTicketKey, TICKET_KEY_PREFIX_SETTING } from '@shared/ticket-key'
 import {
@@ -682,6 +687,12 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     } as Project
   }
 
+  /** The follow-up shortcut last sent to the ticket, as its row stores it; nothing for none. */
+  private shortcutTagOfRow(row: Record<string, unknown>): { shortcut_tag?: TicketShortcutTag } {
+    const tag = parseTicketShortcutTag(row.shortcut_tag)
+    return tag === null ? {} : { shortcut_tag: tag }
+  }
+
   // Maps SQLite row to KanbanTicket (INTEGER 0/1 → boolean, JSON string → array)
   private mapKanbanTicketRow(row: Record<string, unknown>): KanbanTicket {
     let attachments: unknown[] = []
@@ -722,6 +733,8 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       goal_success_criteria: (row.goal_success_criteria as string) ?? null,
       note: (row.note as string) ?? null,
       labels: parseTicketLabels(row.labels),
+      // Only on a ticket a shortcut was sent to: every other ticket has no such key.
+      ...this.shortcutTagOfRow(row),
       created_from_session: row.created_from_session === 1,
       auto_approve_plan: row.auto_approve_plan === 1,
       unread: row.unread === 1,
@@ -1198,6 +1211,7 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     this.safeAddColumn('kanban_tickets', 'auto_approve_plan', 'INTEGER NOT NULL DEFAULT 0')
     this.safeAddColumn('kanban_tickets', 'unread', 'INTEGER NOT NULL DEFAULT 0')
     this.safeAddColumn('kanban_tickets', 'awaiting_completion', 'INTEGER NOT NULL DEFAULT 0')
+    this.safeAddColumn('kanban_tickets', 'shortcut_tag', 'TEXT DEFAULT NULL')
     this.safeAddColumn('kanban_tickets', 'model_provider_id', 'TEXT DEFAULT NULL')
     this.safeAddColumn('kanban_tickets', 'model_id', 'TEXT DEFAULT NULL')
     this.safeAddColumn('kanban_tickets', 'model_variant', 'TEXT DEFAULT NULL')
@@ -1340,6 +1354,7 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       'awaiting_completion',
       'INTEGER NOT NULL DEFAULT 0'
     )
+    this.safeAddColumn('markdown_kanban_card_state', 'shortcut_tag', 'TEXT DEFAULT NULL')
 
     db.exec(`
       CREATE TABLE IF NOT EXISTS session_usage_state (
@@ -5333,6 +5348,19 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       updates.push('awaiting_completion = ?')
       values.push(awaitingValue ? 1 : 0)
     }
+    // The shortcut tag: what the update says (a tag, or null to take it away). Left unsaid, a
+    // column change ends the flight of the one the ticket has: the turn its shortcut started
+    // is behind it, so the next prompt to the session takes the tag away.
+    let shortcutTagValue: TicketShortcutTag | null | undefined
+    if (data.shortcut_tag !== undefined) {
+      shortcutTagValue = parseTicketShortcutTag(data.shortcut_tag)
+    } else if (derivedUnread !== undefined && existing.shortcut_tag?.in_flight) {
+      shortcutTagValue = settleTicketShortcutTag(existing.shortcut_tag)
+    }
+    if (shortcutTagValue !== undefined) {
+      updates.push('shortcut_tag = ?')
+      values.push(shortcutTagValue ? JSON.stringify(shortcutTagValue) : null)
+    }
     if (data.model_provider_id !== undefined) {
       updates.push('model_provider_id = ?')
       values.push(data.model_provider_id)
@@ -6415,9 +6443,20 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
       // Entering review marks the ticket unread. awaiting_completion (a Claude
       // CLI session that paused on an in-progress ticket) never survives a
       // column change — a real completion moves the ticket out of in_progress.
+      // The shortcut tag stays, but its flight ends: the turn its shortcut
+      // started is behind the ticket now.
+      const shortcutTag = settleTicketShortcutTag(existing.shortcut_tag ?? null)
       db.prepare(
-        'UPDATE kanban_tickets SET "column" = ?, sort_order = ?, updated_at = ?, column_changed_at = ?, unread = ?, awaiting_completion = 0 WHERE id = ?'
-      ).run(column, sortOrder, now, now, column === 'review' ? 1 : 0, id)
+        'UPDATE kanban_tickets SET "column" = ?, sort_order = ?, updated_at = ?, column_changed_at = ?, unread = ?, awaiting_completion = 0, shortcut_tag = ? WHERE id = ?'
+      ).run(
+        column,
+        sortOrder,
+        now,
+        now,
+        column === 'review' ? 1 : 0,
+        shortcutTag ? JSON.stringify(shortcutTag) : null,
+        id
+      )
     } else {
       db.prepare(
         'UPDATE kanban_tickets SET "column" = ?, sort_order = ?, updated_at = ? WHERE id = ?'
@@ -6449,11 +6488,13 @@ export class DatabaseService implements DocumentFlowDb, DataProjectsRepository {
     const sortOrder = (maxRow?.max_sort ?? -1) + 1
 
     const now = new Date().toISOString()
-    // Detach worktree/session/PR references that belong to the source project
+    // Detach worktree/session/PR references that belong to the source project. The shortcut
+    // tag says what that session was last told: it goes with the session.
     db.prepare(
       `UPDATE kanban_tickets
        SET project_id = ?, worktree_id = NULL, current_session_id = NULL,
-           github_pr_number = NULL, github_pr_url = NULL, sort_order = ?, updated_at = ?
+           github_pr_number = NULL, github_pr_url = NULL, shortcut_tag = NULL,
+           sort_order = ?, updated_at = ?
        WHERE id = ?`
     ).run(targetProjectId, sortOrder, now, id)
 

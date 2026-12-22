@@ -154,6 +154,7 @@ function makeFlow(overrides: Partial<PrdFlow> = {}): PrdFlow {
     prompt: 'Build a code mode.',
     research: true,
     clarify: true,
+    tasksSuffix: '',
     launch: APP_LAUNCH,
     checkout: { kind: 'worktree', worktreeId: MAIN_WORKTREE },
     cwd: MAIN_CHECKOUT,
@@ -192,6 +193,7 @@ const formInput = (overrides: Partial<StartPrdFlowInput> = {}): StartPrdFlowInpu
   prompt: 'Build a code mode.',
   research: true,
   clarify: true,
+  tasksSuffix: '',
   launch: null,
   ...overrides
 })
@@ -615,6 +617,7 @@ describe('startPrdFlow', () => {
         prompt: 'Build a code mode.',
         research: true,
         clarify: false,
+        tasksSuffix: '',
         launch: FORM_LAUNCH,
         checkout: { kind: 'worktree', worktreeId: MAIN_WORKTREE },
         cwd: MAIN_CHECKOUT,
@@ -679,6 +682,46 @@ describe('startPrdFlow', () => {
       expect(mocks.launchSessionWithModel.mock.calls[0][0].prompt).toContain(
         'use the request_user_input tool to ask me'
       )
+    })
+
+    it('keeps the tasks prompt suffix on the flow, without the space around it, and out of the PRD prompt', async () => {
+      await startPrdFlow(formInput({ tasksSuffix: '  name the tasks using letters\n' }))
+      await launchIsOver()
+
+      expect(flowInStore()?.tasksSuffix).toBe('name the tasks using letters')
+      expect(mocks.launchSessionWithModel.mock.calls[0][0].prompt).not.toContain(
+        'name the tasks using letters'
+      )
+    })
+
+    it('leaves the remembered suffix as it is when the form says nothing of remembering', async () => {
+      usePrdFlowStore.getState().setTasksSuffixPref('keep every ticket small')
+
+      await startPrdFlow(formInput({ tasksSuffix: 'name the tasks using letters' }))
+      await launchIsOver()
+
+      expect(usePrdFlowStore.getState().tasksSuffixPref).toBe('keep every ticket small')
+    })
+
+    it('remembers the suffix for the next form when the form asks for that', async () => {
+      await startPrdFlow(
+        formInput({ tasksSuffix: ' name the tasks using letters ', rememberTasksSuffix: true })
+      )
+      await launchIsOver()
+
+      expect(usePrdFlowStore.getState().tasksSuffixPref).toBe('name the tasks using letters')
+    })
+
+    it('forgets the remembered suffix when the form unticked it, and still uses what was typed', async () => {
+      usePrdFlowStore.getState().setTasksSuffixPref('name the tasks using letters')
+
+      await startPrdFlow(
+        formInput({ tasksSuffix: 'name the tasks using letters', rememberTasksSuffix: false })
+      )
+      await launchIsOver()
+
+      expect(usePrdFlowStore.getState().tasksSuffixPref).toBe('')
+      expect(flowInStore()?.tasksSuffix).toBe('name the tasks using letters')
     })
 
     it('sends the checkmarks the form had with the prompt', async () => {
@@ -1327,6 +1370,7 @@ describe('startPrdFlow for a saved draft', () => {
     prompt: 'Build a code mode.',
     research: true,
     clarify: true,
+    tasksSuffix: '',
     launch: null,
     createdAt: NOW - 3_600_000,
     updatedAt: NOW - 3_600_000

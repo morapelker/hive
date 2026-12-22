@@ -18,7 +18,6 @@ import {
   Pin,
   PinOff,
   RefreshCw,
-  Link as LinkIcon,
   GitPullRequest,
   Loader2,
   Sparkles,
@@ -55,6 +54,10 @@ import { HighlightedText } from './HighlightedText'
 import { ticketPillBaseClass, ticketPillClass } from './pill'
 import { TicketModelBadge } from './TicketModelBadge'
 import { TicketKeyBadge } from './TicketKeyBadge'
+import { TicketPermissionGutter } from './TicketPermissionGutter'
+import { TicketBasePullLedger } from './TicketBasePullLedger'
+import { PROJECT_TAG_COLORS } from './project-tag-colors'
+import { ticketPermissionKindOf, type TicketPermissionKind } from './ticket-permission'
 import { UpdateStatusModal } from './UpdateStatusModal'
 import { RemoteTerminalDialog } from './RemoteTerminalDialog'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
@@ -63,7 +66,8 @@ import { TicketLabelRow } from './TicketLabelChip'
 import { TicketLabelsSubmenu } from './TicketLabelsMenuItems'
 import { useTicketLabelSession } from './useTicketLabelSession'
 import { MoveToProjectModal } from './MoveToProjectModal'
-import { cn, parseColorQuad } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { describeAwaitingCompletion } from '@/lib/awaiting-completion'
 import { visibleTicketTitle } from '@/lib/ticket-key-display'
 import { isTicketLinkedToSidebarTarget } from '@/lib/sidebar-hover-highlight'
 import { useSidebarHoverStore } from '@/stores/useSidebarHoverStore'
@@ -75,6 +79,7 @@ import { useRemoteLaunchStore } from '@/stores/useRemoteLaunchStore'
 import { systemApi } from '@/api/system-api'
 import { ProviderIcon, getProviderLabel } from '@/components/ui/provider-icon'
 import { toast } from '@/lib/toast'
+import { holdTicketBasePull, pullTicketBase, ticketBasePullKey } from '@/lib/ticket-base-pull'
 import { continueTicketSession } from '@/lib/session-followup'
 import {
   ContextMenu,
@@ -139,11 +144,14 @@ import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useProjectIconUrl } from '@/components/projects/LanguageIcon'
 import { ConnectionProjectTicketTag } from './ConnectionProjectTicketTag'
+import { TicketConnectionTag } from './TicketConnectionTag'
 import { useScriptStore } from '@/stores/useScriptStore'
 import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
 import { useShellCommandRunStore } from '@/stores/useShellCommandRunStore'
 import { ticketLaunchLabel, useTicketLaunchStore } from '@/stores/useTicketLaunchStore'
 import { useQuestionStore } from '@/stores/useQuestionStore'
+import { usePermissionStore } from '@/stores/usePermissionStore'
+import { useCommandApprovalStore } from '@/stores/useCommandApprovalStore'
 import { usePinnedStore } from '@/stores/usePinnedStore'
 import { useFavoriteTicketsStore } from '@/stores/useFavoriteTicketsStore'
 import { useFileViewerStore } from '@/stores/useFileViewerStore'
@@ -152,6 +160,7 @@ import { useSessionTimer } from '@/hooks/useSessionTimer'
 import { useSessionTokenDelta } from '@/hooks/useSessionTokenDelta'
 import { useConflictFixFlow } from '@/hooks/useConflictFixFlow'
 import { useTicketRemoteLaunch } from '@/hooks/useTicketRemoteLaunch'
+import { useTicketConnectionId } from '@/hooks/useTicketConnectionId'
 import { formatTokenCount, formatTransitionAge } from '@/lib/format-utils'
 import { useTimerTickStore } from '@/stores/useTimerTickStore'
 import { canToggleAutoApprovePlan } from '@/lib/plan-auto-approve'
@@ -186,6 +195,7 @@ import { launchSavedPrdFlowDraft, useLivePrdFlowDraft } from '@/lib/prd-flow/dra
 import { usePrdFlowStore, useTicketPrdFlow } from '@/stores/usePrdFlowStore'
 import { useRunCheckouts } from './useRunCheckouts'
 import { copyTicketLabelsForNewTicket, ticketLabelsOf } from '@shared/lib/ticket-labels'
+import { ticketShortcutTagOf } from '@shared/lib/ticket-shortcut-tag'
 import { DocumentRunTicketBody } from '@/components/document-flow/DocumentRunTicketBody'
 import { DocumentRunPRLinks } from '@/components/document-flow/DocumentRunPRActions'
 import { DocumentRunChildren } from '@/components/document-flow/DocumentRunChildren'
@@ -226,20 +236,6 @@ import {
 } from '@/components/shell-commands/ShellCommandMenuItems'
 import { dbApi } from '@/api/db-api'
 import type { KanbanTicket, TicketMark } from '../../../../main/db/types'
-
-// ── Project tag color palette ──────────────────────────────────────
-// Desaturated identity hues (orca mockup) — no violet/indigo so brand-ish
-// purple never appears as chrome next to the plan-mode violet pills.
-const PROJECT_TAG_COLORS = [
-  '#6ea8dc', // blue
-  '#d4b962', // gold
-  '#c98ba8', // rose
-  '#e08a5e', // orange
-  '#7cc4a0', // sage
-  '#6ec4c4', // teal
-  '#d49a7c', // clay
-  '#9a9a9a', // neutral
-]
 
 /** Deterministic color for a project within a connection's project list. */
 function getProjectColor(projectId: string, connectionProjectIds: string[]): string {
@@ -321,6 +317,9 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
   // The ticket of a document run: a ticket like any other on the board (drag, merge on Done),
   // but it shows the run and opens the run dashboard; it has no session to launch or continue.
   const documentRunId = documentRunIdOf(ticket)
+  // The pull of the project's base branch this card shows (⌘ + middle-click, or a right-click
+  // with ⌥, ⌘ or Ctrl), if any
+  const basePullKey = ticketBasePullKey(ticket)
   const isDocumentRunTicket = documentRunId !== null
   // The ticket's PRD flow: this app keeps it on this Mac, by the ticket's id.
   const prdFlow = useTicketPrdFlow(ticket.id)
@@ -667,45 +666,39 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
     return null
   }, [connectionId, isPinnedMode, projectName, projectCustomIconUrl, ticket.project_id])
 
-  // ── Detect connection session on project board ──────────────────
-  // Selector returns a primitive (string | null) to avoid Zustand infinite
-  // re-render loops caused by new object references on every evaluation.
-  const connectionSessionId = useSessionStore(
+  // ── The connection the ticket's session runs in ─────────────────
+  // The session store knows it only once that connection was opened, so the session's own row
+  // is read when it does not: the card says where the ticket runs on every board. A ticket on
+  // a worktree runs there (no row to read).
+  const ticketConnectionId = useTicketConnectionId(
+    ticket.current_session_id,
+    !ticket.worktree_id
+  )
+  // The connection tag is drawn only for a connection the store knows (not a deleted one)
+  const hasConnectionTag = useConnectionStore(
     useCallback(
-      (state) => {
-        if (!ticket.current_session_id || connectionId) return null
-        for (const [connId, sessions] of state.sessionsByConnection.entries()) {
-          if (sessions.some((s) => s.id === ticket.current_session_id)) return connId
-        }
-        return null
-      },
-      [ticket.current_session_id, connectionId]
+      (state) =>
+        !!ticketConnectionId && state.connections.some((c) => c.id === ticketConnectionId),
+      [ticketConnectionId]
     )
   )
+
+  // ── Connection session on a project board ───────────────────────
+  // On a connection board the board's own connection is where the card's gestures go.
+  const connectionSessionId = connectionId ? null : ticketConnectionId
 
   const connectionSession = useMemo(
     () => connectionSessionId ? { connectionId: connectionSessionId } : null,
     [connectionSessionId]
   )
 
-  // ── Lookup connection name for project board badge ─────────────
+  // ── Lookup connection name: is the session's connection one that can be opened ──
   const connectionName = useConnectionStore(
     useCallback(
       (state) => {
         if (!connectionSession) return null
         const conn = state.connections.find((c) => c.id === connectionSession.connectionId)
         return conn?.custom_name || conn?.name || null
-      },
-      [connectionSession]
-    )
-  )
-
-  const connectionColor = useConnectionStore(
-    useCallback(
-      (state) => {
-        if (!connectionSession) return null
-        const conn = state.connections.find((c) => c.id === connectionSession.connectionId)
-        return conn?.color ?? null
       },
       [connectionSession]
     )
@@ -771,8 +764,9 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
   )
 
   // ── API-error classification from the linked session's last turn ──
-  // Cleared by the store when the session is relaunched; a fresh launch
-  // rewrites current_session_id, which re-keys this selector.
+  // Cleared once the session itself reports work again (the status listeners
+  // call clearSessionApiError); a fresh launch rewrites current_session_id,
+  // which re-keys this selector.
   const sessionApiError = useWorktreeStatusStore(
     useCallback(
       (state) => {
@@ -869,6 +863,51 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
     )
   )
   const isAsking = isAskingFromQuestionStore || isAskingFromStatus
+  // ── The session stopped for the user to allow something ────────
+  // A permission or a command to approve: the card wears the amber gutter on its right edge.
+  // The status says so; a request held for the session says so too (and what is asked), as a
+  // pending question does above.
+  const permissionStatus = useWorktreeStatusStore(
+    useCallback(
+      (state) =>
+        ticket.current_session_id
+          ? ticketPermissionKindOf(state.sessionStatuses[ticket.current_session_id]?.status)
+          : null,
+      [ticket.current_session_id]
+    )
+  )
+  const pendingPermission = usePermissionStore(
+    useCallback(
+      (state) =>
+        ticket.current_session_id
+          ? (state.pendingBySession.get(ticket.current_session_id)?.[0] ?? null)
+          : null,
+      [ticket.current_session_id]
+    )
+  )
+  const pendingCommandApproval = useCommandApprovalStore(
+    useCallback(
+      (state) =>
+        ticket.current_session_id
+          ? (state.pendingBySession.get(ticket.current_session_id)?.[0] ?? null)
+          : null,
+      [ticket.current_session_id]
+    )
+  )
+  const permissionKind: TicketPermissionKind | null = isArchived
+    ? null
+    : (permissionStatus ??
+      (pendingCommandApproval ? 'command_approval' : pendingPermission ? 'permission' : null))
+  const permissionDetail =
+    permissionKind === 'command_approval'
+      ? pendingCommandApproval
+        ? [pendingCommandApproval.toolName, pendingCommandApproval.commandStr]
+            .filter(Boolean)
+            .join(' · ')
+        : null
+      : permissionKind === 'permission' && pendingPermission
+        ? [pendingPermission.permission, pendingPermission.patterns?.[0]].filter(Boolean).join(' · ')
+        : null
   // A document run's ticket whose session was told to resolve merge conflicts: its progress
   // bar wears the conflict red while it does, as a manual conflict fix does.
   const isResolvingConflicts = useDocumentFlowStore((s) =>
@@ -927,6 +966,21 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
   // and the hourglass takes the progress bar's slot until the run resumes or
   // the real completion lands. A live run (busy/asking) always wins.
   const isAwaitingCompletion = ticket.column === 'in_progress' && ticket.awaiting_completion
+  // What it waits for, or why nothing says it finished: a scheduled wake-up has no badge on
+  // the card, so the hourglass says it.
+  const awaitingEntry = useWorktreeStatusStore(
+    useCallback(
+      (state) =>
+        isAwaitingCompletion && ticket.current_session_id
+          ? (state.sessionStatuses[ticket.current_session_id] ?? null)
+          : null,
+      [isAwaitingCompletion, ticket.current_session_id]
+    )
+  )
+  const awaitingNote = useMemo(
+    () => describeAwaitingCompletion(awaitingEntry),
+    [awaitingEntry]
+  )
 
   const rightAlignedSlot:
     | 'conflicts'
@@ -1402,23 +1456,98 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
     },
     [isShellCommandTicket]
   )
+  // What the right button now down has to do with the pull of the base branch, for the
+  // contextmenu of that press (handleContextMenuCapture). 'pulled': it went down with ⌥ held
+  // and pulled at once, so its contextmenu opens no menu. 'on-menu': it went down with ⌘ or
+  // Ctrl held, and may still become the right-drag that launches the ticket
+  // (handleRightDrop); if it does not, its contextmenu pulls in place of the menu.
+  const basePullPressRef = useRef<'pulled' | 'on-menu' | null>(null)
+  const forgetBasePullPress = useCallback(() => {
+    basePullPressRef.current = null
+  }, [])
+
+  // ⌘ + middle-click, and a right-click with ⌥, ⌘ or Ctrl: pull the base branch of the ticket's
+  // project (on a connection, of every member project), and say how it goes in the band at the
+  // card's foot (TicketBasePullLedger). The pointer is on the card, so the result waits for it to leave.
+  const pullBaseFromPointer = useCallback(() => {
+    void pullTicketBase({
+      ticketKey: basePullKey,
+      projectId: ticket.project_id,
+      connectionId: connectionId ?? ticketConnectionId ?? null,
+      onWorktree: !!ticket.worktree_id,
+      held: true
+    })
+  }, [basePullKey, ticket.project_id, ticket.worktree_id, connectionId, ticketConnectionId])
+
   const { onMouseDown: rightDragMouseDown, onContextMenuCapture: rightDragContextMenuCapture } =
     useRightButtonDrag({
       enabled: !isArchived && !blockingDiagnostic && !isDocumentRunTicket && !launchPhase,
       onDrop: handleRightDrop,
       // Show the default model + effort the drop will launch with, riding
       // along under the ghost so it's clear before release
-      decorateGhost: decorateGhostForProject
+      decorateGhost: decorateGhostForProject,
+      // The press became a drag: it is no right-click, and pulls nothing
+      onDragStart: forgetBasePullPress
     })
 
-  // ── Middle-click — select attached worktree (same as sidebar) ─
+  const handleContextMenuCapture = useCallback(
+    (e: React.MouseEvent) => {
+      // The right-click that came with ⌥ pulled the base branch (handleMouseDown): it opens
+      // no menu. Its contextmenu comes on the press on macOS and after the release elsewhere.
+      const basePullPress = basePullPressRef.current
+      if (basePullPress === 'pulled') {
+        basePullPressRef.current = null
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+      // The right-click that came with ⌘ or Ctrl pulls here, once it is known to be no drag.
+      // While the button is down the right-drag holds the contextmenu back (macOS, where it
+      // comes with the press) and replays it on a release with no drag: the replay, or
+      // elsewhere the contextmenu after the release, is the one that pulls.
+      if (basePullPress === 'on-menu') {
+        rightDragContextMenuCapture(e)
+        if (e.isDefaultPrevented()) return
+        basePullPressRef.current = null
+        e.preventDefault()
+        e.stopPropagation()
+        pullBaseFromPointer()
+        return
+      }
+      rightDragContextMenuCapture(e)
+    },
+    [rightDragContextMenuCapture, pullBaseFromPointer]
+  )
+
+  // ── Middle-click — select attached worktree (same as sidebar); with ⌘ (Ctrl
+  // elsewhere), or a right-click with ⌥, ⌘ or Ctrl (for a mouse or trackpad with no middle
+  // button) — pull the base branch of the ticket's project ─
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
+      // ⌥ + right-click is ⌘ + middle-click: the press is neither the start of a right-drag
+      // nor a request for the menu (handleContextMenuCapture swallows the contextmenu of this
+      // press). Any press sets the note afresh, so one whose contextmenu never came cannot
+      // swallow a later right-click's. An archived ticket has no such gesture: its menu opens.
+      if (e.button === 2 && e.altKey && !isArchived) {
+        basePullPressRef.current = 'pulled'
+        pullBaseFromPointer()
+        return
+      }
+      // ⌘ / Ctrl + right-click is the same pull, but the press may still become a
+      // right-drag: the pull waits for the contextmenu of a press that did not
+      // (handleContextMenuCapture). Not for an archived ticket either.
+      basePullPressRef.current =
+        e.button === 2 && (e.metaKey || e.ctrlKey) && !isArchived ? 'on-menu' : null
       rightDragMouseDown(e)
       archiveDragMouseDown(e)
       if (e.button !== 1) return            // only middle-click
-      if (!ticket.worktree_id) return        // no-op for unassigned tickets
       if (isArchived) return                 // no-op for archived tickets
+      if (e.metaKey || e.ctrlKey) {
+        e.preventDefault()                   // suppress browser auto-scroll
+        pullBaseFromPointer()
+        return
+      }
+      if (!ticket.worktree_id) return        // no-op for unassigned tickets
       e.preventDefault()                     // suppress browser auto-scroll
 
       // Select worktree — same as sidebar's WorktreeItem.handleClick
@@ -1437,22 +1566,26 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
       isPinnedMode,
       recordBoardTelegramTarget,
       rightDragMouseDown,
-      archiveDragMouseDown
+      archiveDragMouseDown,
+      pullBaseFromPointer
     ]
   )
 
   const handleMouseEnter = useCallback(() => {
+    // The result of a base-branch pull stays on the card while the pointer is on it
+    holdTicketBasePull(basePullKey, true)
     if (isBlocked) {
       useKanbanStore.getState().setHoveredBlockedTicketRef({
         projectId: ticket.project_id,
         ticketId: ticket.id
       })
     }
-  }, [isBlocked, ticket.id, ticket.project_id])
+  }, [isBlocked, ticket.id, ticket.project_id, basePullKey])
 
   const handleMouseLeave = useCallback(() => {
+    holdTicketBasePull(basePullKey, false)
     useKanbanStore.getState().setHoveredBlockedTicketRef(null)
-  }, [])
+  }, [basePullKey])
 
   // Merged behaves like Done for archive/delete affordances — merged tickets
   // are archivable and surface in Done's archived section
@@ -1952,7 +2085,7 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                 onDragEnd={handleDragEnd}
                 onClick={handleClick}
                 onMouseDown={handleMouseDown}
-                onContextMenuCapture={rightDragContextMenuCapture}
+                onContextMenuCapture={handleContextMenuCapture}
                 onMouseEnter={handleMouseEnter}
                 onMouseLeave={handleMouseLeave}
                 className={cn(
@@ -2018,10 +2151,23 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                   !isError && !isSidebarHoverHighlighted && ticket.mark === 'common' && 'border-l-2 !border-l-green-500',
                   !isError && !isSidebarHoverHighlighted && ticket.mark === 'rare' && 'border-l-2 !border-l-blue-500',
                   !isError && !isSidebarHoverHighlighted && ticket.mark === 'epic' && 'border-l-2 !border-l-pink-500',
-                  !isError && !isSidebarHoverHighlighted && ticket.mark === 'legendary' && 'border-l-2 !border-l-orange-500'
+                  !isError && !isSidebarHoverHighlighted && ticket.mark === 'legendary' && 'border-l-2 !border-l-orange-500',
+                  // The session waits for a permission: room for the gutter on the right edge
+                  permissionKind && 'relative',
+                  permissionKind && (isDocumentRunTicket ? 'pr-[34px]' : 'pr-8')
                 )}
               >
             {isDocumentRunTicket && <EliteDragonIcon look={eliteLook} />}
+            {/* The session waits for a permission or a command approval: the gutter on the
+                right edge. A click on it opens the ticket, as anywhere else on the card. */}
+            {permissionKind && (
+              <TicketPermissionGutter
+                kind={permissionKind}
+                detail={permissionDetail}
+                // The torn bottom edge of a shell-command ticket is square
+                className={isShellCommandTicket ? 'rounded-br-none' : undefined}
+              />
+            )}
             {/* Title + top-right indicators */}
             <div
               className={cn(
@@ -2127,9 +2273,12 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
             </div>
 
             {/* Labels: their own full-width row right under the title, every one shown (they
-                wrap), apart from the system pills below. Read-only on another Mac's ticket. */}
+                wrap), apart from the system pills below.
+                The tag of the follow-up shortcut last sent to the ticket leads the row. */}
             <TicketLabelRow
               labels={ticketLabels}
+              // The follow-up shortcut last sent to the session, until its next prompt
+              shortcutTag={ticketShortcutTagOf(ticket)}
               // Above the dragon too, which reaches past the title on a run's ticket
               className={isDocumentRunTicket ? 'relative z-[3]' : undefined}
             />
@@ -2172,7 +2321,7 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
             )}
 
             {/* Badges + progress row */}
-            {(hasAttachments || hasNote || worktreeName || queuedBranchLabel || projectTag || connectionName || ticket.plan_ready || isError || launchStall || isInMergeQueue || rightAlignedSlot || isArchived || isBlocked || blockingDiagnostic || isRunProcessAlive || ticket.github_pr_number || isCreatingPR || isForwardedToTelegram || ticket.goal_mode || ticket.auto_approve_plan || activeRemoteLaunch || showModelBadge || backgroundWork || docEditQueueTooltip || worktreeClean || prdPill || prdDraft) && (
+            {(hasAttachments || hasNote || worktreeName || queuedBranchLabel || projectTag || hasConnectionTag || ticket.plan_ready || isError || launchStall || isInMergeQueue || rightAlignedSlot || isArchived || isBlocked || blockingDiagnostic || isRunProcessAlive || ticket.github_pr_number || isCreatingPR || isForwardedToTelegram || ticket.goal_mode || ticket.auto_approve_plan || activeRemoteLaunch || showModelBadge || backgroundWork || docEditQueueTooltip || worktreeClean || prdPill || prdDraft) && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1">
                 {/* Archived badge */}
                 {isArchived && (
@@ -2471,27 +2620,9 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                   </span>
                 ) : null}
 
-                {/* Connection badge — shown on project board when ticket has connection session */}
-                {!connectionId && connectionName && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span
-                        data-testid="kanban-ticket-connection"
-                        className={cn(ticketPillClass, 'cursor-help')}
-                      >
-                        {connectionColor ? (
-                          <span
-                            className="h-2.5 w-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: parseColorQuad(connectionColor)[1] }}
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <LinkIcon className="h-2.5 w-2.5 text-muted-foreground" />
-                        )}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>{connectionName}</TooltipContent>
-                  </Tooltip>
+                {/* Connection tag: the ticket's session runs in a connection (every board) */}
+                {hasConnectionTag && ticketConnectionId && (
+                  <TicketConnectionTag connectionId={ticketConnectionId} />
                 )}
 
                 {/* PR badge (a run's ticket lists its PRs in its own row below) */}
@@ -2745,13 +2876,21 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                       return (
                         <span
                           data-testid="ticket-awaiting-completion"
-                          title="Still waiting — the agent stopped without finishing (a subagent, workflow, monitor, or scheduled wake-up is pending)"
-                          className="ml-auto flex items-center text-amber-500"
+                          title={awaitingNote.title}
+                          className="ml-auto flex items-center gap-1 text-amber-500"
                         >
                           <Hourglass
                             className="h-3 w-3"
                             aria-label="Still waiting for the agent to finish"
                           />
+                          {awaitingNote.label && (
+                            <span
+                              data-testid="ticket-awaiting-wakeup-time"
+                              className="text-[11px] font-medium tabular-nums"
+                            >
+                              {awaitingNote.label}
+                            </span>
+                          )}
                         </span>
                       )
                     case 'reviewing':
@@ -2854,6 +2993,15 @@ export const KanbanTicketCard = memo(function KanbanTicketCard({
                 {ticketLaunchLabel(launchPhase)}
               </div>
             )}
+            {/* ⌘ + middle-click (or ⌥ / ⌘ / Ctrl + right-click) pulled the base branch of the ticket's
+                project: the band at the card's foot, one row per repository, until its result
+                has been read. */}
+            <TicketBasePullLedger
+              ticketKey={basePullKey}
+              elite={isDocumentRunTicket}
+              flush
+              squareBottom={isShellCommandTicket}
+            />
               </div>
             </PopoverAnchor>
           </ContextMenuTrigger>

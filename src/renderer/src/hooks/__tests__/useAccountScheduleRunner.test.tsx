@@ -183,6 +183,53 @@ describe('useAccountScheduleRunner usage refresh cadence', () => {
     expect(fetchUsageForProvider).toHaveBeenCalledTimes(2)
   })
 
+  it('split thresholds: each window is measured against its own threshold for the cadence', async () => {
+    // 86% weekly is inside the 10-point margin of a shared 90% — but the
+    // weekly threshold is 97%, and the 5h window is far from its 90%.
+    useUsageStore.setState({ anthropicUsage: makeUsage(40, 86) })
+    useAccountScheduleStore.setState({
+      autoSwitch: {
+        anthropic: {
+          provider: 'anthropic',
+          thresholdPercent: 90,
+          weeklyThresholdPercent: 97,
+          createdAt: Date.now()
+        }
+      }
+    })
+    renderHook(() => useAccountScheduleRunner())
+
+    await advance(4 * 60_000)
+    expect(fetchUsageForProvider).not.toHaveBeenCalled()
+
+    await advance(60_000)
+    expect(fetchUsageForProvider).toHaveBeenCalledTimes(1)
+    expect(fetchUsageForProvider).toHaveBeenCalledWith('anthropic', { minIntervalMs: 180_000 })
+  })
+
+  it('split thresholds: the weekly window nearing its threshold tightens the cadence on its own', async () => {
+    // 5h is far from its 90%; weekly is 2 points from its 97% → every minute.
+    useUsageStore.setState({ anthropicUsage: makeUsage(40, 95) })
+    useAccountScheduleStore.setState({
+      autoSwitch: {
+        anthropic: {
+          provider: 'anthropic',
+          thresholdPercent: 90,
+          weeklyThresholdPercent: 97,
+          createdAt: Date.now()
+        }
+      }
+    })
+    renderHook(() => useAccountScheduleRunner())
+
+    await advance(30_000)
+    expect(fetchUsageForProvider).not.toHaveBeenCalled()
+
+    await advance(30_000)
+    expect(fetchUsageForProvider).toHaveBeenCalledTimes(1)
+    expect(fetchUsageForProvider).toHaveBeenCalledWith('anthropic', { minIntervalMs: 60_000 })
+  })
+
   it('keeps the 5-minute cadence while usage is still far below the threshold', async () => {
     useUsageStore.setState({ anthropicUsage: makeUsage(40, 30) })
     useAccountScheduleStore.setState({
@@ -376,6 +423,55 @@ describe('useAccountScheduleRunner usage refresh cadence', () => {
     // Heavy burn afterwards: an (invalid) calibration would now fire an
     // early refresh — a correctly uncalibrated predictor stays quiet.
     setTallyTokens(14_000_000)
+    await advance(30_000)
+    expect(fetchUsageForProvider).not.toHaveBeenCalledWith('anthropic', {
+      minIntervalMs: 30_000
+    })
+  })
+
+  it('split thresholds: drops the calibration when the watched window moves from 5h to weekly', async () => {
+    useAccountScheduleStore.setState({
+      autoSwitch: {
+        anthropic: {
+          provider: 'anthropic',
+          thresholdPercent: 90,
+          weeklyThresholdPercent: 97,
+          createdAt: Date.now()
+        }
+      }
+    })
+    useUsageStore.setState({ anthropicUsage: makeUsage(80, 40) })
+
+    setTallyTokens(10_000_000)
+    renderHook(() => useAccountScheduleRunner())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    // Real fetch: calibrates the 5h window at 5 points per 2M tokens.
+    setTallyTokens(12_000_000)
+    useUsageStore.setState({
+      anthropicUsage: makeUsage(85, 40),
+      anthropicLastFetchedAt: Date.now() + 30_000,
+      anthropicUsageFromFetch: true
+    })
+    await advance(30_000)
+
+    // The next fetch finds the weekly window 4 points from its 97% — nearer
+    // than the 5h window's 5 points from 90%, so it is the one watched now.
+    setTallyTokens(13_000_000)
+    useUsageStore.setState({
+      anthropicUsage: makeUsage(85, 93),
+      anthropicLastFetchedAt: Date.now() + 30_000,
+      anthropicUsageFromFetch: true
+    })
+    await advance(30_000)
+
+    // Heavy burn: the 5h window's points-per-token (or a ratio "calibrated"
+    // across the two windows: 85% → 93%) would put the weekly window past
+    // 97% and pull an early sample. The weekly window has no calibration of
+    // its own yet, so nothing may fire.
+    setTallyTokens(15_000_000)
     await advance(30_000)
     expect(fetchUsageForProvider).not.toHaveBeenCalledWith('anthropic', {
       minIntervalMs: 30_000

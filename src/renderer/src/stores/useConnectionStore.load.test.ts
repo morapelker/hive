@@ -999,14 +999,19 @@ describe('useConnectionStore connection loading', () => {
         (project2Pull: Record<string, unknown>) =>
         async (method: string, params?: unknown): Promise<unknown> => {
           if (method === 'gitOps.getBranchInfo') {
-            return { success: true, branch: { name: 'main', tracking: null, ahead: 0, behind: 0 } }
+            return {
+              success: true,
+              branch: { name: 'main', tracking: 'origin/main', ahead: 0, behind: 0 }
+            }
           }
-          if (method === 'gitOps.syncBranchWithOrigin') {
+          // The pull of the checkout's Pull button, not the fast-forward-only sync
+          if (method === 'gitOps.pull') {
             const { worktreePath } = params as { worktreePath: string }
             return worktreePath === '/tmp/project-2'
               ? project2Pull
               : { success: true, updated: false }
           }
+          if (method === 'gitOps.getFileStatuses') return { success: true, files: [] }
           if (method === 'worktreeOps.create') {
             const { projectId } = params as { projectId: string }
             return { success: true, worktree: worktreeFor(projectId) }
@@ -1027,14 +1032,15 @@ describe('useConnectionStore connection loading', () => {
           .quickCreateConnection(projects, { autoPull: true, onProgress })
 
         expect(result).toBe('connection-created')
-        expect(request).toHaveBeenCalledWith('gitOps.syncBranchWithOrigin', {
-          worktreePath: '/tmp/project-1',
-          branch: 'main'
-        })
-        expect(request).toHaveBeenCalledWith('gitOps.syncBranchWithOrigin', {
-          worktreePath: '/tmp/project-2',
-          branch: 'main'
-        })
+        expect(request).toHaveBeenCalledWith(
+          'gitOps.pull',
+          expect.objectContaining({ worktreePath: '/tmp/project-1' })
+        )
+        expect(request).toHaveBeenCalledWith(
+          'gitOps.pull',
+          expect.objectContaining({ worktreePath: '/tmp/project-2' })
+        )
+        expect(request).not.toHaveBeenCalledWith('gitOps.syncBranchWithOrigin', expect.anything())
         expect(request).toHaveBeenCalledWith('worktreeOps.create', {
           projectId: 'project-1',
           projectPath: '/tmp/project-1',
@@ -1062,7 +1068,10 @@ describe('useConnectionStore connection loading', () => {
 
       it('creates nothing and toasts the reason when a pull fails', async () => {
         request.mockImplementation(
-          respond({ success: false, updated: false, error: 'fatal: Not possible to fast-forward' })
+          respond({
+            success: false,
+            error: 'error: Your local changes to the following files would be overwritten by merge:'
+          })
         )
         useConnectionStore.setState({ selectedConnectionId: 'connection-other' })
 
@@ -1075,14 +1084,17 @@ describe('useConnectionStore connection loading', () => {
         expect(request).not.toHaveBeenCalledWith('connectionOps.create', expect.anything())
         expect(toast.error).toHaveBeenCalledTimes(1)
         expect(toast.error).toHaveBeenCalledWith(
-          expect.stringMatching(/^Could not pull "Project 2": .*cannot be fast-forwarded$/)
+          expect.stringMatching(/^Could not pull "Project 2": uncommitted changes on main conflict/)
         )
         expect(useConnectionStore.getState().selectedConnectionId).toBe('connection-other')
       })
 
       it('hands the reason to onError in place of the toast', async () => {
         request.mockImplementation(
-          respond({ success: false, updated: false, error: 'fatal: Not possible to fast-forward' })
+          respond({
+            success: false,
+            error: 'error: Your local changes to the following files would be overwritten by merge:'
+          })
         )
         const onError = vi.fn()
 

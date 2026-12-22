@@ -21,6 +21,14 @@ import {
   type ExportedAccountShare,
   type ImportedAccountShare
 } from '../../../main/services/account-share-service'
+import type { SignInQueue } from '../../../main/services/claude-sign-in-queue'
+import {
+  SIGN_IN_QUEUE_LOCAL_METHODS,
+  SignInQueueAddParamsSchema,
+  SignInQueueCancelParamsSchema,
+  type QueueSignInResult,
+  type SignInQueueSnapshot
+} from '../../../shared/types/sign-in-queue'
 import type { LoginStatusDTO, SavedAccountDTO, UsageProvider } from '../../../shared/types/usage'
 import type { RpcHandler } from '../router'
 
@@ -44,6 +52,17 @@ export interface AccountOpsRpcService {
   }) => Effect.Effect<{ ok: boolean; message: string }, unknown, never>
   readonly exportShare: (accountId: string) => Effect.Effect<ExportedAccountShare, unknown, never>
   readonly importShare: (url: string) => Effect.Effect<ImportedAccountShare, unknown, never>
+  // The sign-in queue (Settings › Accounts › "Refresh sign-ins").
+  readonly signInQueue: () => Effect.Effect<SignInQueueSnapshot, unknown, never>
+  /** Takes a waiting account out, or cancels the sign-in that is running. */
+  readonly signInQueueCancel: (itemId: string) => Effect.Effect<boolean, unknown, never>
+  /** Cancels everything that waits or runs; answers how many that was. */
+  readonly signInQueueCancelAll: () => Effect.Effect<number, unknown, never>
+  /**
+   * Adds saved accounts to the queue, to sign in to them again: each one's sign-in replaces its
+   * stored tokens. Answered at once; that no sign-ins can run is answered as a value.
+   */
+  readonly signInQueueAdd: (emails: string[]) => Effect.Effect<QueueSignInResult, unknown, never>
 }
 
 const emptyParamsSchema = z.union([z.object({}).strict(), z.undefined(), z.null()])
@@ -67,6 +86,13 @@ const autoSignInTestParamsSchema = z
   .strict()
 const exportShareParamsSchema = z.object({ accountId: z.string() }).strict()
 const importShareParamsSchema = z.object({ url: z.string() }).strict()
+
+// The one sign-in queue of this process, reached on first use only: the queue drives
+// login-service, and the router stays constructible (in tests too) without loading it.
+const signInQueue = async (): Promise<SignInQueue> => {
+  const { getSignInQueue } = await import('../../../main/services/claude-sign-in-queue')
+  return getSignInQueue()
+}
 
 export const makeLiveAccountOpsRpcService = (): AccountOpsRpcService => ({
   getClaudeEmail: () =>
@@ -123,6 +149,26 @@ export const makeLiveAccountOpsRpcService = (): AccountOpsRpcService => ({
   importShare: (url) =>
     Effect.tryPromise({
       try: () => importAccountShareFromLink(url),
+      catch: (cause) => cause
+    }),
+  signInQueue: () =>
+    Effect.tryPromise({
+      try: async () => (await signInQueue()).snapshot(),
+      catch: (cause) => cause
+    }),
+  signInQueueCancel: (itemId) =>
+    Effect.tryPromise({
+      try: async () => (await signInQueue()).cancel(itemId),
+      catch: (cause) => cause
+    }),
+  signInQueueCancelAll: () =>
+    Effect.tryPromise({
+      try: async () => (await signInQueue()).cancelAll(),
+      catch: (cause) => cause
+    }),
+  signInQueueAdd: (emails) =>
+    Effect.tryPromise({
+      try: async () => (await signInQueue()).enqueue(emails),
       catch: (cause) => cause
     })
 })
@@ -250,6 +296,50 @@ export const makeAccountOpsRpcHandlers = (
             catch: (cause) => cause
           })
           return yield* service.importShare(url)
+        })
+    ],
+    [
+      SIGN_IN_QUEUE_LOCAL_METHODS.get,
+      (params) =>
+        Effect.gen(function* () {
+          yield* Effect.try({
+            try: () => emptyParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          return yield* service.signInQueue()
+        })
+    ],
+    [
+      SIGN_IN_QUEUE_LOCAL_METHODS.cancel,
+      (params) =>
+        Effect.gen(function* () {
+          const { itemId } = yield* Effect.try({
+            try: () => SignInQueueCancelParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          return yield* service.signInQueueCancel(itemId)
+        })
+    ],
+    [
+      SIGN_IN_QUEUE_LOCAL_METHODS.cancelAll,
+      (params) =>
+        Effect.gen(function* () {
+          yield* Effect.try({
+            try: () => emptyParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          return yield* service.signInQueueCancelAll()
+        })
+    ],
+    [
+      SIGN_IN_QUEUE_LOCAL_METHODS.add,
+      (params) =>
+        Effect.gen(function* () {
+          const { emails } = yield* Effect.try({
+            try: () => SignInQueueAddParamsSchema.parse(params),
+            catch: (cause) => cause
+          })
+          return yield* service.signInQueueAdd(emails)
         })
     ]
   ])

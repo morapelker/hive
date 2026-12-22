@@ -299,7 +299,8 @@ describe('buildPrdPrompt', () => {
 })
 
 describe('buildTasksPrompt', () => {
-  const prompt = buildTasksPrompt({ prefix: 'CODE_MODE', prdPath: '/repo/app/CODE_MODE_PRD.html' })
+  const prdPath = '/repo/app/CODE_MODE_PRD.html'
+  const prompt = buildTasksPrompt({ prefix: 'CODE_MODE', prdPath })
 
   it("opens with the person's own wording, with the tasks file named", () => {
     const own = `Perfect. lets create CODE_MODE_TASKS.html now. this should be a standalone html file, based on everything we've discussed.
@@ -347,6 +348,36 @@ by the time we're done with all tasks - this should be feature complete and veri
       'the agents work in fresh checkouts where PRD_TASKS_ORCHESTRATOR_ROUTE_PRD.html is not present: wherever a ticket needs the PRD, refer to it by its absolute path, /connections/shop/web/PRD_TASKS_ORCHESTRATOR_ROUTE_PRD.html'
     )
     expect(other).not.toContain('CODE_MODE')
+  })
+
+  describe("the person's suffix", () => {
+    it('is the last paragraph, in their own words, after everything the app asks for', () => {
+      const typed = 'For the tasks - name them using letters rather than numbers'
+
+      const withSuffix = buildTasksPrompt({ prefix: 'CODE_MODE', prdPath, suffix: typed })
+
+      expect(withSuffix).toBe(`${prompt}\n\n${typed}`)
+      expect(withSuffix.split('\n\n')).toHaveLength(10)
+    })
+
+    it('keeps the paragraphs of a suffix that has several, without the space around it', () => {
+      const withSuffix = buildTasksPrompt({
+        prefix: 'CODE_MODE',
+        prdPath,
+        suffix: '\n  name them using letters.\n\nkeep every ticket under a day of work.  \n'
+      })
+
+      expect(withSuffix).toBe(
+        `${prompt}\n\nname them using letters.\n\nkeep every ticket under a day of work.`
+      )
+    })
+
+    it.each([['none', undefined], ['an empty one', ''], ['one of spaces alone', ' \n\t ']])(
+      'adds nothing for %s',
+      (_case, suffix) => {
+        expect(buildTasksPrompt({ prefix: 'CODE_MODE', prdPath, suffix })).toBe(prompt)
+      }
+    )
   })
 })
 

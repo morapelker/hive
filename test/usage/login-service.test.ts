@@ -3,6 +3,9 @@ import { request as httpRequest } from 'http'
 import { createServer, type Server } from 'net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LoginUrlOpener } from '../../src/main/services/login-service'
+import type { SignInQueue } from '../../src/main/services/claude-sign-in-queue'
+import type { SignInQueueItem } from '../../src/shared/types/sign-in-queue'
+import type { LoginStatusDTO } from '../../src/shared/types/usage'
 
 const mocks = vi.hoisted(() => ({
   db: {
@@ -16,7 +19,8 @@ const mocks = vi.hoisted(() => ({
   exchangeAnthropicCode: vi.fn(),
   exchangeOpenAICode: vi.fn(),
   listSavedAccounts: vi.fn(),
-  fetchForSavedAccount: vi.fn()
+  fetchForSavedAccount: vi.fn(),
+  testCodeServer: vi.fn()
 }))
 
 vi.mock('../../src/main/services/logger', () => ({
@@ -55,6 +59,15 @@ vi.mock('../../src/main/services/saved-usage-orchestrator', () => ({
   listSavedAccounts: mocks.listSavedAccounts,
   fetchForSavedAccount: mocks.fetchForSavedAccount
 }))
+
+// The sign-in queue of the process asks the code server before each account. No test may
+// reach a real one.
+vi.mock('../../src/main/services/claude-auto-login/code-server-client', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../src/main/services/claude-auto-login/code-server-client')
+  >('../../src/main/services/claude-auto-login/code-server-client')
+  return { ...actual, testCodeServer: mocks.testCodeServer }
+})
 
 type LoginServiceModule = typeof import('../../src/main/services/login-service')
 
@@ -960,6 +973,93 @@ describe('login-service', () => {
       )
     })
 
+    it('fails with the reason of the launch when the browser goes away before the driver has handed over', async () => {
+      mocks.db.getSetting.mockReturnValue(AUTO_SETTINGS_BLOB)
+      const {
+        loginStart,
+        loginStatus,
+        isLoginActive,
+        onLoginChange,
+        setClaudeAutoLoginRunnerForTests
+      } = await importFresh()
+      const seen: LoginStatusDTO[] = []
+      onLoginChange((status) => seen.push(status))
+      // As the real driver when Chrome starts but shows no page to attach to: its exit handler
+      // reports the browser gone first, and the rejection with the reason comes after it.
+      setClaudeAutoLoginRunnerForTests(async (input) => {
+        input.onStage('opening-browser')
+        input.onBrowserClosed()
+        await Promise.resolve()
+        throw new Error('Chrome opened but no page appeared')
+      })
+
+      const { loginId } = await loginStart('anthropic', 'user@example.com')
+      await pumpUntil(() => !isLoginActive())
+
+      // Nobody closed a window: it is a launch that failed, not a cancel.
+      expect(loginStatus(loginId)).toMatchObject({
+        state: 'failed',
+        error: 'Could not start the automated sign-in: Chrome opened but no page appeared'
+      })
+      expect(seen.map((status) => status.state)).toEqual([
+        'launching',
+        'waiting',
+        'waiting',
+        'failed'
+      ])
+    })
+
+    it('fails, and closes the handle, when the driver hands over a browser that is already gone', async () => {
+      mocks.db.getSetting.mockReturnValue(AUTO_SETTINGS_BLOB)
+      const { loginStart, loginStatus, isLoginActive, setClaudeAutoLoginRunnerForTests } =
+        await importFresh()
+      // Closing a browser that is gone may well fail: that must not escape either.
+      const close = vi.fn(async () => {
+        throw new Error('the browser is already gone')
+      })
+      setClaudeAutoLoginRunnerForTests(async (input) => {
+        input.onBrowserClosed()
+        return { finished: Promise.resolve(), close }
+      })
+
+      const { loginId } = await loginStart('anthropic', 'user@example.com')
+      await pumpUntil(() => !isLoginActive())
+
+      // Nothing would end this login but the 30-minute timeout, so it ends here.
+      expect(loginStatus(loginId)).toMatchObject({
+        state: 'failed',
+        error: 'Could not start the automated sign-in: the browser closed while it was starting'
+      })
+      expect(close).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(close).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps a cancel that landed while the browser was launching, whatever the browser did meanwhile', async () => {
+      mocks.db.getSetting.mockReturnValue(AUTO_SETTINGS_BLOB)
+      const { loginStart, loginStatus, loginCancel, setClaudeAutoLoginRunnerForTests } =
+        await importFresh()
+      const launch = createDeferred<void>()
+      const close = vi.fn(async () => {})
+      const inputs: AutoLoginInput[] = []
+      setClaudeAutoLoginRunnerForTests(async (input) => {
+        inputs.push(input)
+        await launch.promise
+        return { finished: Promise.resolve(), close }
+      })
+
+      const { loginId } = await loginStart('anthropic', 'user@example.com')
+      await pumpUntil(() => inputs.length === 1)
+      expect(await loginCancel(loginId)).toBe(true)
+      // Cancelling closes Chrome, and the driver reports that it went.
+      inputs[0].onBrowserClosed()
+      launch.resolve()
+      await vi.advanceTimersByTimeAsync(50)
+
+      expect(loginStatus(loginId)).toMatchObject({ state: 'cancelled', error: null })
+      expect(close).toHaveBeenCalledTimes(1)
+    })
+
     it('closes the driven browser on cancel, and treats the user closing it as a cancel', async () => {
       mocks.db.getSetting.mockReturnValue(AUTO_SETTINGS_BLOB)
       const fake = createFakeAutoLogin()
@@ -979,6 +1079,657 @@ describe('login-service', () => {
       expect(loginStatus(second.loginId).state).toBe('cancelled')
       // The browser is already gone — nothing to close a second time.
       expect(fake.close).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // ─── Change listeners ─────────────────────────────────────────────────────
+
+  describe('login-service change listeners', () => {
+    beforeEach(() => {
+      mocks.db.getSetting.mockReturnValue(null)
+    })
+
+    it('tells a listener every change of an automated login, in order, ending with the stored account', async () => {
+      mocks.db.getSetting.mockReturnValue(AUTO_SETTINGS_BLOB)
+      const fake = createFakeAutoLogin()
+      const {
+        loginStart,
+        loginStatus,
+        isLoginActive,
+        onLoginChange,
+        setClaudeAutoLoginRunnerForTests
+      } = await importFresh()
+      setClaudeAutoLoginRunnerForTests(fake.runner)
+      const seen: LoginStatusDTO[] = []
+      const activeWhenTold: boolean[] = []
+      onLoginChange((status) => {
+        seen.push(status)
+        activeWhenTold.push(isLoginActive())
+      })
+
+      const starting = loginStart('anthropic', 'Sent@Example.com')
+      // Announced from inside the call, before the caller has the id.
+      expect(seen.map((status) => status.state)).toEqual(['launching'])
+      const { loginId } = await starting
+      await pumpUntil(() => fake.inputs.length === 1)
+      const input = fake.inputs[0]
+      input.onStage('entering-email')
+      input.onStage('needs-human', 'Cloudflare verification is required')
+      await hitCallback(input.authorizeUrl, {
+        code: 'abc123',
+        state: stateOf(input.authorizeUrl)
+      })
+      await pumpUntil(() => loginStatus(loginId).state === 'done')
+
+      expect(seen.map((status) => [status.state, status.stage, status.email])).toEqual([
+        ['launching', null, 'Sent@Example.com'],
+        ['waiting', null, 'Sent@Example.com'],
+        ['waiting', 'entering-email', 'Sent@Example.com'],
+        ['waiting', 'needs-human', 'Sent@Example.com'],
+        ['exchanging', 'needs-human', 'Sent@Example.com'],
+        // The email of the account the exchange returned, not the one that was asked for.
+        ['done', 'needs-human', 'user@example.com']
+      ])
+      expect(seen.every((status) => status.loginId === loginId)).toBe(true)
+      expect(seen.every((status) => status.provider === 'anthropic')).toBe(true)
+      expect(seen[3].stageDetail).toBe('Cloudflare verification is required')
+      expect(seen[5]).toEqual(loginStatus(loginId))
+      // The terminal state is announced once the session is torn down.
+      expect(activeWhenTold).toEqual([true, true, true, true, true, false])
+    })
+
+    it('tells a listener the failure and the cancel that end a login', async () => {
+      mocks.db.getSetting.mockReturnValue(AUTO_SETTINGS_BLOB)
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const {
+        loginStart,
+        loginCancel,
+        isLoginActive,
+        onLoginChange,
+        setLoginUrlOpenerForTests,
+        setClaudeAutoLoginRunnerForTests
+      } = await importFresh()
+      setLoginUrlOpenerForTests(opener)
+      setClaudeAutoLoginRunnerForTests(fake.runner)
+      const seen: LoginStatusDTO[] = []
+      const activeWhenTold: boolean[] = []
+      onLoginChange((status) => {
+        seen.push(status)
+        activeWhenTold.push(isLoginActive())
+      })
+      const told = (loginId: string): Array<[string, string | null]> =>
+        seen
+          .filter((status) => status.loginId === loginId)
+          .map((status) => [status.state, status.error])
+
+      // Failed by the provider.
+      const first = await loginStart('anthropic')
+      await pumpUntil(() => openedUrls.length === 1)
+      await hitCallback(openedUrls[0], { error: 'access_denied' })
+      expect(told(first.loginId)).toEqual([
+        ['launching', null],
+        ['waiting', null],
+        ['failed', 'Provider returned error: access_denied']
+      ])
+
+      // Failed after the redirect: the state did not match.
+      const second = await loginStart('openai')
+      await pumpUntil(() => openedUrls.length === 2)
+      await hitCallback(openedUrls[1], { code: 'abc123', state: 'wrong-state' })
+      expect(told(second.loginId)).toEqual([
+        ['launching', null],
+        ['waiting', null],
+        ['exchanging', null],
+        ['failed', 'State mismatch — please retry']
+      ])
+
+      // Cancelled from the app.
+      const third = await loginStart('anthropic')
+      await pumpUntil(() => openedUrls.length === 3)
+      expect(await loginCancel(third.loginId)).toBe(true)
+      expect(told(third.loginId)).toEqual([
+        ['launching', null],
+        ['waiting', null],
+        ['cancelled', null]
+      ])
+
+      // Cancelled by closing the driven window.
+      const fourth = await loginStart('anthropic', 'sent@example.com')
+      await pumpUntil(() => fake.inputs.length === 1)
+      fake.inputs[0].onBrowserClosed()
+      expect(told(fourth.loginId)).toEqual([
+        ['launching', null],
+        ['waiting', null],
+        ['cancelled', null]
+      ])
+
+      // Every end was announced with the slot already free.
+      const ends = seen
+        .map((status, index) => ({ status, active: activeWhenTold[index] }))
+        .filter(({ status }) => status.state === 'failed' || status.state === 'cancelled')
+      expect(ends).toHaveLength(4)
+      expect(ends.every(({ active }) => active === false)).toBe(true)
+    })
+
+    it('tells a listener the timeout that fails a login', async () => {
+      const { opener, openedUrls } = createFakeOpener()
+      const { loginStart, onLoginChange, setLoginUrlOpenerForTests } = await importFresh()
+      setLoginUrlOpenerForTests(opener)
+      const seen: LoginStatusDTO[] = []
+      onLoginChange((status) => seen.push(status))
+
+      await loginStart('anthropic')
+      await pumpUntil(() => openedUrls.length === 1)
+      await vi.advanceTimersByTimeAsync(30 * 60 * 1000)
+
+      expect(seen.map((status) => [status.state, status.error])).toEqual([
+        ['launching', null],
+        ['waiting', null],
+        ['failed', 'Login timed out']
+      ])
+    })
+
+    it('tells a released listener nothing more', async () => {
+      const { opener, openedUrls } = createFakeOpener()
+      const { loginStart, loginCancel, onLoginChange, setLoginUrlOpenerForTests } =
+        await importFresh()
+      setLoginUrlOpenerForTests(opener)
+      const released = vi.fn()
+      const kept = vi.fn()
+      const release = onLoginChange(released)
+      onLoginChange(kept)
+
+      const { loginId } = await loginStart('anthropic')
+      expect(released).toHaveBeenCalledTimes(1)
+      release()
+      await pumpUntil(() => openedUrls.length === 1)
+      await loginCancel(loginId)
+
+      expect(released).toHaveBeenCalledTimes(1)
+      expect(kept.mock.calls.map(([status]) => status.state)).toEqual([
+        'launching',
+        'waiting',
+        'cancelled'
+      ])
+      // Releasing twice is harmless.
+      expect(() => release()).not.toThrow()
+    })
+
+    it('finishes the login and tells the other listeners when one listener throws', async () => {
+      const { opener, openedUrls } = createFakeOpener()
+      const { loginStart, loginStatus, onLoginChange, setLoginUrlOpenerForTests } =
+        await importFresh()
+      setLoginUrlOpenerForTests(opener)
+      const broken = vi.fn(() => {
+        throw new Error('listener broke')
+      })
+      const states: string[] = []
+      onLoginChange(broken)
+      onLoginChange((status) => states.push(status.state))
+
+      const { loginId } = await loginStart('anthropic', 'user@example.com')
+      await pumpUntil(() => openedUrls.length === 1)
+      await hitCallback(openedUrls[0], { code: 'abc123', state: stateOf(openedUrls[0]) })
+      await pumpUntil(() => loginStatus(loginId).state === 'done')
+
+      expect(states).toEqual(['launching', 'waiting', 'exchanging', 'done'])
+      expect(broken).toHaveBeenCalledTimes(4)
+      expect(loginStatus(loginId).error).toBeNull()
+      expect(mocks.addClaudeAccount).toHaveBeenCalledTimes(1)
+    })
+
+    it('opens no browser when a listener cancels the login as it starts to wait', async () => {
+      const { opener, openedUrls } = createFakeOpener()
+      const { loginStart, loginStatus, loginCancel, onLoginChange, setLoginUrlOpenerForTests } =
+        await importFresh()
+      setLoginUrlOpenerForTests(opener)
+      onLoginChange((status) => {
+        if (status.state === 'waiting') void loginCancel(status.loginId)
+      })
+
+      const { loginId } = await loginStart('anthropic')
+      await pumpUntil(() => loginStatus(loginId).state === 'cancelled')
+      await vi.advanceTimersByTimeAsync(50)
+
+      expect(openedUrls).toEqual([])
+    })
+
+    it('keeps its listeners across the test reset and announces the cancel the reset makes', async () => {
+      const { opener, openedUrls } = createFakeOpener()
+      const { loginStart, onLoginChange, resetLoginServiceForTests, setLoginUrlOpenerForTests } =
+        await importFresh()
+      setLoginUrlOpenerForTests(opener)
+      const seen: LoginStatusDTO[] = []
+      onLoginChange((status) => seen.push(status))
+
+      const first = await loginStart('anthropic')
+      await pumpUntil(() => openedUrls.length === 1)
+      resetLoginServiceForTests()
+
+      expect(seen[seen.length - 1]).toMatchObject({ loginId: first.loginId, state: 'cancelled' })
+      const second = await loginStart('openai')
+      expect(seen[seen.length - 1]).toMatchObject({ loginId: second.loginId, state: 'launching' })
+    })
+  })
+
+  // ─── requireAutomation ────────────────────────────────────────────────────
+
+  describe('login-service requireAutomation', () => {
+    const AUTO_OFF_BLOB = JSON.stringify({ autoSignIn: { enabled: false } })
+
+    it('fails instead of opening the browser when auto sign-in is off', async () => {
+      mocks.db.getSetting.mockReturnValue(AUTO_OFF_BLOB)
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const {
+        loginStart,
+        loginStatus,
+        isLoginActive,
+        setLoginUrlOpenerForTests,
+        setClaudeAutoLoginRunnerForTests
+      } = await importFresh()
+      setLoginUrlOpenerForTests(opener)
+      setClaudeAutoLoginRunnerForTests(fake.runner)
+
+      const { loginId } = await loginStart('anthropic', 'sent@example.com', {
+        requireAutomation: true
+      })
+      await pumpUntil(() => loginStatus(loginId).state === 'failed')
+      await vi.advanceTimersByTimeAsync(50)
+
+      expect(loginStatus(loginId).error).toBe('Auto sign-in is turned off')
+      expect(opener).not.toHaveBeenCalled()
+      expect(openedUrls).toEqual([])
+      expect(fake.inputs).toEqual([])
+      expect(isLoginActive()).toBe(false)
+    })
+
+    it('fails the same way without an email to type, and for a provider it cannot drive', async () => {
+      mocks.db.getSetting.mockReturnValue(AUTO_SETTINGS_BLOB)
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const {
+        loginStart,
+        loginStatus,
+        setLoginUrlOpenerForTests,
+        setClaudeAutoLoginRunnerForTests
+      } = await importFresh()
+      setLoginUrlOpenerForTests(opener)
+      setClaudeAutoLoginRunnerForTests(fake.runner)
+
+      const noEmail = await loginStart('anthropic', undefined, { requireAutomation: true })
+      await pumpUntil(() => loginStatus(noEmail.loginId).state === 'failed')
+      expect(loginStatus(noEmail.loginId).error).toBe('Auto sign-in is turned off')
+
+      const codex = await loginStart('openai', 'sent@example.com', { requireAutomation: true })
+      await pumpUntil(() => loginStatus(codex.loginId).state === 'failed')
+      expect(loginStatus(codex.loginId).error).toBe('Auto sign-in is turned off')
+
+      await vi.advanceTimersByTimeAsync(50)
+      expect(opener).not.toHaveBeenCalled()
+      expect(openedUrls).toEqual([])
+      expect(fake.inputs).toEqual([])
+    })
+
+    it('runs the automated sign-in as before when auto sign-in is on', async () => {
+      mocks.db.getSetting.mockReturnValue(AUTO_SETTINGS_BLOB)
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const {
+        loginStart,
+        loginStatus,
+        setLoginUrlOpenerForTests,
+        setClaudeAutoLoginRunnerForTests
+      } = await importFresh()
+      setLoginUrlOpenerForTests(opener)
+      setClaudeAutoLoginRunnerForTests(fake.runner)
+
+      const { loginId } = await loginStart('anthropic', 'sent@example.com', {
+        requireAutomation: true
+      })
+      await pumpUntil(() => fake.inputs.length === 1)
+
+      const input = fake.inputs[0]
+      expect(input.loginId).toBe(loginId)
+      expect(input.email).toBe('sent@example.com')
+      expect(loginStatus(loginId).state).toBe('waiting')
+      await hitCallback(input.authorizeUrl, {
+        code: 'abc123',
+        state: stateOf(input.authorizeUrl)
+      })
+      await pumpUntil(() => loginStatus(loginId).state === 'done')
+
+      expect(loginStatus(loginId).email).toBe('user@example.com')
+      expect(mocks.addClaudeAccount).toHaveBeenCalledTimes(1)
+      expect(openedUrls).toEqual([])
+    })
+  })
+
+  // ─── The sign-in queue on the real login-service ──────────────────────────
+  //
+  // Accounts whose sign-in is refreshed, signed in by claude-sign-in-queue.ts through the functions above. The queue's own cases are in
+  // src/main/services/__tests__/claude-sign-in-queue.test.ts, against a fake login.
+
+  describe('queued accounts on the real login-service', () => {
+    type QueueModule = typeof import('../../src/main/services/claude-sign-in-queue')
+
+    const AUTO_OFF_BLOB = JSON.stringify({ autoSignIn: { enabled: false } })
+    const GAP_MS = 4_000
+
+    const queues: SignInQueue[] = []
+    const queueModules: QueueModule[] = []
+
+    /** After `importFresh()`: the queue module that shares that fresh login-service. */
+    async function importQueueModule(): Promise<QueueModule> {
+      const mod = await import('../../src/main/services/claude-sign-in-queue')
+      queueModules.push(mod)
+      return mod
+    }
+
+    const tokensFor = (emailAddress: string, uuid: string): unknown => ({
+      accessToken: `access-${uuid}`,
+      refreshToken: `refresh-${uuid}`,
+      expiresAt: 1_700_000_000_000,
+      scope: 'user:inference',
+      account: { uuid, emailAddress }
+    })
+
+    const itemOf = (queue: SignInQueue, email: string): SignInQueueItem => {
+      const item = queue.snapshot().items.find((candidate) => candidate.email === email)
+      if (!item) throw new Error(`no item for ${email}`)
+      return item
+    }
+
+    beforeEach(() => {
+      mocks.db.getSetting.mockReturnValue(AUTO_SETTINGS_BLOB)
+      mocks.testCodeServer.mockResolvedValue({ ok: true, message: 'Code server reachable' })
+    })
+
+    // Runs before the reset of login-service above: a queue that is still alive would take
+    // that reset's cancel as the end of its account and start the next one.
+    afterEach(() => {
+      for (const queue of queues.splice(0)) queue.dispose()
+      for (const mod of queueModules.splice(0)) mod.resetSignInQueueForTests()
+    })
+
+    it('signs two queued accounts in one after the other, each added without becoming the live one', async () => {
+      mocks.exchangeAnthropicCode
+        .mockResolvedValueOnce(tokensFor('A@Example.com', 'uuid-a'))
+        .mockResolvedValueOnce(tokensFor('b@example.com', 'uuid-b'))
+      mocks.readClaudeLiveEmail.mockResolvedValue('live@example.com')
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const login = await importFresh()
+      login.setLoginUrlOpenerForTests(opener)
+      login.setClaudeAutoLoginRunnerForTests(fake.runner)
+      const { createSignInQueue } = await importQueueModule()
+      const queue = createSignInQueue({
+        login: {
+          start: (email) => login.loginStart('anthropic', email, { requireAutomation: true }),
+          cancel: login.loginCancel,
+          isActive: login.isLoginActive,
+          onChange: login.onLoginChange
+        },
+        unavailableReason: () => null
+      })
+      queues.push(queue)
+
+      expect(queue.enqueue(['A@Example.com', 'b@example.com'])).toEqual({
+        accepted: true,
+        results: [
+          { email: 'a@example.com', outcome: 'queued', position: 1 },
+          { email: 'b@example.com', outcome: 'queued', position: 2 }
+        ]
+      })
+
+      // The first account: driven, followed stage by stage, finished by the redirect.
+      await pumpUntil(() => fake.inputs.length === 1)
+      expect(fake.inputs[0].email).toBe('a@example.com')
+      expect(itemOf(queue, 'a@example.com').state).toBe('running')
+      expect(itemOf(queue, 'b@example.com').state).toBe('queued')
+      fake.inputs[0].onStage('waiting-for-code')
+      expect(itemOf(queue, 'a@example.com').stage).toBe('waiting-for-code')
+      await hitCallback(fake.inputs[0].authorizeUrl, {
+        code: 'code-a',
+        state: stateOf(fake.inputs[0].authorizeUrl)
+      })
+      await pumpUntil(() => itemOf(queue, 'a@example.com').state === 'done')
+      expect(itemOf(queue, 'a@example.com')).toMatchObject({
+        signedInEmail: 'a@example.com',
+        error: null
+      })
+
+      // The second one does not start beside it, nor right behind it: after the gap.
+      expect(fake.inputs).toHaveLength(1)
+      expect(itemOf(queue, 'b@example.com').state).toBe('queued')
+      await vi.advanceTimersByTimeAsync(GAP_MS - 1_000)
+      expect(fake.inputs).toHaveLength(1)
+      await pumpUntil(() => fake.inputs.length === 2)
+      expect(fake.inputs[1].email).toBe('b@example.com')
+      expect(fake.inputs[1].loginId).not.toBe(fake.inputs[0].loginId)
+      await hitCallback(fake.inputs[1].authorizeUrl, {
+        code: 'code-b',
+        state: stateOf(fake.inputs[1].authorizeUrl)
+      })
+      await pumpUntil(() => itemOf(queue, 'b@example.com').state === 'done')
+
+      expect(mocks.addClaudeAccount).toHaveBeenCalledTimes(2)
+      expect(mocks.addClaudeAccount).toHaveBeenNthCalledWith(
+        1,
+        'a@example.com',
+        'uuid-a',
+        expect.stringContaining('access-uuid-a')
+      )
+      expect(mocks.addClaudeAccount).toHaveBeenNthCalledWith(
+        2,
+        'b@example.com',
+        'uuid-b',
+        expect.stringContaining('access-uuid-b')
+      )
+      // Only added: the account that is live stays the live one.
+      expect(mocks.switchClaudeAccount).not.toHaveBeenCalled()
+      expect(openedUrls).toEqual([])
+      expect(queue.snapshot()).toMatchObject({ available: true })
+      expect(login.isLoginActive()).toBe(false)
+    })
+
+    it('renews the live credentials when the queued account is the one live ', async () => {
+      mocks.exchangeAnthropicCode.mockResolvedValueOnce(tokensFor('A@Example.com', 'uuid-a'))
+      mocks.readClaudeLiveEmail.mockResolvedValue('a@example.com')
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const login = await importFresh()
+      login.setLoginUrlOpenerForTests(opener)
+      login.setClaudeAutoLoginRunnerForTests(fake.runner)
+      const { getSignInQueue } = await importQueueModule()
+      const queue = getSignInQueue()
+
+      queue.enqueue(['a@example.com'])
+      await pumpUntil(() => fake.inputs.length === 1)
+      await hitCallback(fake.inputs[0].authorizeUrl, {
+        code: 'code-a',
+        state: stateOf(fake.inputs[0].authorizeUrl)
+      })
+      await pumpUntil(() => itemOf(queue, 'a@example.com').state !== 'running')
+
+      expect(itemOf(queue, 'a@example.com')).toMatchObject({
+        state: 'done',
+        signedInEmail: 'a@example.com',
+        error: null
+      })
+      expect(mocks.addClaudeAccount).toHaveBeenCalledTimes(1)
+      expect(mocks.addClaudeAccount).toHaveBeenCalledWith(
+        'a@example.com',
+        'uuid-a',
+        expect.stringContaining('access-uuid-a')
+      )
+      // The account stays the live one, and the new sign-in replaces its live credentials: the
+      // old ones would otherwise keep being used and later be copied back over the new ones.
+      expect(mocks.switchClaudeAccount).toHaveBeenCalledTimes(1)
+      expect(mocks.switchClaudeAccount).toHaveBeenCalledWith('1', 'a@example.com')
+      expect(openedUrls).toEqual([])
+    })
+
+    it('fails a queued account with the reason when Chrome starts but cannot be driven, and goes on', async () => {
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const login = await importFresh()
+      login.setLoginUrlOpenerForTests(opener)
+      let launches = 0
+      login.setClaudeAutoLoginRunnerForTests(async (input) => {
+        launches += 1
+        if (launches > 1) return fake.runner(input)
+        // The first Chrome starts and shows no page: the driver reports the browser gone,
+        // and only then rejects with the reason.
+        input.onBrowserClosed()
+        await Promise.resolve()
+        throw new Error('Chrome opened but no page appeared')
+      })
+      const { getSignInQueue } = await importQueueModule()
+      const queue = getSignInQueue()
+
+      queue.enqueue(['a@example.com', 'b@example.com'])
+      await pumpUntil(() => launches === 1 && !login.isLoginActive())
+
+      // Not "Cancelled: The sign-in window was closed": nobody closed a window.
+      expect(itemOf(queue, 'a@example.com')).toMatchObject({
+        state: 'failed',
+        error: 'Could not start the automated sign-in: Chrome opened but no page appeared'
+      })
+      await vi.advanceTimersByTimeAsync(GAP_MS - 1_000)
+      expect(launches).toBe(1)
+      await pumpUntil(() => fake.inputs.length === 1)
+      expect(fake.inputs[0].email).toBe('b@example.com')
+      expect(itemOf(queue, 'b@example.com').state).toBe('running')
+
+      // A window that a person closes once the sign-in is being driven is still a cancel.
+      fake.inputs[0].onBrowserClosed()
+      expect(itemOf(queue, 'b@example.com')).toMatchObject({
+        state: 'cancelled',
+        error: 'The sign-in window was closed'
+      })
+      expect(openedUrls).toEqual([])
+    })
+
+    it('lets a sign-in the person started finish first and never cancels it', async () => {
+      mocks.exchangeAnthropicCode
+        .mockResolvedValueOnce(tokensFor('local@example.com', 'uuid-local'))
+        .mockResolvedValueOnce(tokensFor('sent@example.com', 'uuid-sent'))
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const login = await importFresh()
+      login.setLoginUrlOpenerForTests(opener)
+      login.setClaudeAutoLoginRunnerForTests(fake.runner)
+      const { getSignInQueue } = await importQueueModule()
+      const queue = getSignInQueue()
+
+      // Someone clicked "Add account": the manual flow, in their own browser.
+      const local = await login.loginStart('anthropic')
+      await pumpUntil(() => openedUrls.length === 1)
+
+      expect(queue.enqueue(['sent@example.com'])).toEqual({
+        accepted: true,
+        results: [{ email: 'sent@example.com', outcome: 'queued', position: 1 }]
+      })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(queue.snapshot().waitingForLocalSignIn).toBe(true)
+      expect(itemOf(queue, 'sent@example.com').state).toBe('queued')
+      expect(login.loginStatus(local.loginId).state).toBe('waiting')
+      expect(fake.inputs).toEqual([])
+
+      await hitCallback(openedUrls[0], { code: 'code-local', state: stateOf(openedUrls[0]) })
+      await pumpUntil(() => login.loginStatus(local.loginId).state === 'done')
+      // The window that started it can still read how it ended: the session is not replaced yet.
+      await vi.advanceTimersByTimeAsync(GAP_MS - 1_000)
+      expect(login.loginStatus(local.loginId).state).toBe('done')
+      expect(fake.inputs).toEqual([])
+
+      await pumpUntil(() => fake.inputs.length === 1)
+      expect(fake.inputs[0].email).toBe('sent@example.com')
+      expect(itemOf(queue, 'sent@example.com').state).toBe('running')
+      expect(queue.snapshot().waitingForLocalSignIn).toBe(false)
+      await hitCallback(fake.inputs[0].authorizeUrl, {
+        code: 'code-sent',
+        state: stateOf(fake.inputs[0].authorizeUrl)
+      })
+      await pumpUntil(() => itemOf(queue, 'sent@example.com').state === 'done')
+
+      // The one browser tab that was opened is the local sign-in's own.
+      expect(openedUrls).toHaveLength(1)
+      expect(mocks.testCodeServer).toHaveBeenCalledWith({
+        baseUrl: 'http://claudit-dashboard:3000',
+        apiToken: 'tok'
+      })
+    })
+
+    it('fails the accounts that wait when auto sign-in is switched off, without a browser', async () => {
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const login = await importFresh()
+      login.setLoginUrlOpenerForTests(opener)
+      login.setClaudeAutoLoginRunnerForTests(fake.runner)
+      const { getSignInQueue } = await importQueueModule()
+      const queue = getSignInQueue()
+
+      queue.enqueue(['a@example.com', 'b@example.com', 'c@example.com'])
+      await pumpUntil(() => fake.inputs.length === 1)
+      mocks.db.getSetting.mockReturnValue(AUTO_OFF_BLOB)
+      // Asking now is answered with that, and nothing is added.
+      expect(queue.enqueue(['d@example.com'])).toEqual({
+        accepted: false,
+        reason: 'auto-sign-in-off'
+      })
+
+      // The one that runs keeps the settings it started with and finishes.
+      await hitCallback(fake.inputs[0].authorizeUrl, {
+        code: 'code-a',
+        state: stateOf(fake.inputs[0].authorizeUrl)
+      })
+      await pumpUntil(() => itemOf(queue, 'a@example.com').state === 'done')
+      await vi.advanceTimersByTimeAsync(GAP_MS + 1_000)
+
+      for (const email of ['b@example.com', 'c@example.com']) {
+        expect(itemOf(queue, email)).toMatchObject({
+          state: 'failed',
+          error: 'Auto sign-in was switched off'
+        })
+      }
+      expect(fake.inputs).toHaveLength(1)
+      expect(opener).not.toHaveBeenCalled()
+      expect(openedUrls).toEqual([])
+      expect(login.isLoginActive()).toBe(false)
+    })
+
+    it('never opens the browser for a queued account, even when auto sign-in goes off at the last moment', async () => {
+      const { opener, openedUrls } = createFakeOpener()
+      const fake = createFakeAutoLogin()
+      const login = await importFresh()
+      login.setLoginUrlOpenerForTests(opener)
+      login.setClaudeAutoLoginRunnerForTests(fake.runner)
+      const { getSignInQueue } = await importQueueModule()
+      const queue = getSignInQueue()
+      // Switched off after the queue looked and before login-service reads the settings.
+      mocks.testCodeServer.mockImplementation(async () => {
+        mocks.db.getSetting.mockReturnValue(AUTO_OFF_BLOB)
+        return { ok: true, message: 'Code server reachable' }
+      })
+
+      queue.enqueue(['a@example.com', 'b@example.com'])
+      await pumpUntil(() => itemOf(queue, 'a@example.com').state === 'failed')
+      await vi.advanceTimersByTimeAsync(GAP_MS + 1_000)
+
+      // login-service refused the first one itself; the second never got that far.
+      expect(itemOf(queue, 'a@example.com').error).toBe('Auto sign-in is turned off')
+      expect(itemOf(queue, 'b@example.com')).toMatchObject({
+        state: 'failed',
+        error: 'Auto sign-in was switched off'
+      })
+      expect(mocks.testCodeServer).toHaveBeenCalledTimes(1)
+      expect(fake.inputs).toEqual([])
+      expect(opener).not.toHaveBeenCalled()
+      expect(openedUrls).toEqual([])
+      expect(mocks.exchangeAnthropicCode).not.toHaveBeenCalled()
     })
   })
 })

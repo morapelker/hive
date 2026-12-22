@@ -30,6 +30,8 @@ import {
 } from '../main/services/markdown-kanban-watcher'
 import { setDevFolderMoveEventPublisher } from '../main/services/dev-folder/live-deps'
 import { getDatabase } from '../main/db'
+import { getSignInQueue } from '../main/services/claude-sign-in-queue'
+import { SIGN_IN_QUEUE_CHANNEL } from '../shared/types/sign-in-queue'
 
 export interface StartedHiveServer {
   readonly config: ServerConfig
@@ -119,6 +121,13 @@ export const startHiveServer = (
         })
       )
     )
+    // The sign-in queue ("Refresh sign-ins"): every change goes to the window as a whole snapshot.
+    const signInQueue = getSignInQueue()
+    const releaseSignInQueue = signInQueue.onChange((snapshot) => {
+      void Effect.runPromise(
+        eventBus.publish({ channel: SIGN_IN_QUEUE_CHANNEL, payload: snapshot })
+      ).catch(() => undefined)
+    })
     const authSessions = makeAuthSessionManager()
     // Which sessions this Mac's window says are running. A report lasts as long as the socket
     // it came through (see `onSocketClosed` below).
@@ -314,6 +323,10 @@ export const startHiveServer = (
               wsBaseUrl: `ws://${config.host}:${port}/ws`,
               close: async () => {
                 wsServer.closeAll()
+                // A sign-in the queue is running drives a Chrome of its own: it ends with the
+                // queue, so that window is not left behind.
+                signInQueue.dispose()
+                releaseSignInQueue()
                 // Close every open database connection / SQLite worker / SSH tunnel; capped so a
                 // driver that hangs on close never holds up the rest of the shutdown.
                 await Promise.race([

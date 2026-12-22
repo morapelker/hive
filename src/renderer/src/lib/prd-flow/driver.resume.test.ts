@@ -413,6 +413,29 @@ describe('PrdFlowDriver: resuming a session and picking a flow up again', () => 
       expect(world.prompts()).toEqual([buildTasksPrompt({ prefix: PREFIX, prdPath: prdInApi })])
     })
 
+    it("sends the tasks prompt again with the person's suffix, as it was sent the first time", async () => {
+      const world = createWorld({
+        flow: {
+          stage: 'tasks',
+          prdPath: PRD_PATH,
+          promptedAt: Date.now(),
+          tasksSuffix: 'name the tasks using letters'
+        },
+        signal: null
+      })
+      start(world)
+
+      await advance(PRD_FLOW_UNDELIVERED_GRACE_MS + 1_000)
+
+      expect(world.prompts()).toEqual([
+        buildTasksPrompt({
+          prefix: PREFIX,
+          prdPath: PRD_PATH,
+          suffix: 'name the tasks using letters'
+        })
+      ])
+    })
+
     it('goes on instead when the document is there after the grace period', async () => {
       const world = createWorld({ flow: { promptedAt: Date.now() }, signal: null })
       world.writeFile(PRD_PATH)

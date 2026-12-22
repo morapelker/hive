@@ -39,6 +39,7 @@ import { usePinnedStore } from '@/stores/usePinnedStore'
 import { useKanbanStore } from '@/stores/useKanbanStore'
 import { useSessionStore } from '@/stores/useSessionStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { usePullStrategyPromptStore } from '@/stores/usePullStrategyPromptStore'
 import { useWorktreeStatusStore } from '@/stores/useWorktreeStatusStore'
 import { useDataProjectStore } from '@/stores/useDataProjectStore'
 import { sampleDataProject, sampleGitProject } from '@/components/data-projects/data-project.sample'
@@ -660,6 +661,29 @@ describe('Enter with projects picked', () => {
     expect(create.quickCreateConnection).toHaveBeenCalledTimes(1)
     expect(input.value).toBe('')
     expect(screen.getByTestId('project-switcher-create-progress')).toBeInTheDocument()
+    await create.finish('conn-1')
+  })
+
+  it('leaves the keys to the pull-setup dialog a pull opened over it', async () => {
+    const create = controllableCreate()
+    const input = openSwitcher()
+    pick(input, 'seller-ios')
+    type(input, 'ads')
+    press(input, 'Enter')
+    // A pull for the connection met a repository never told how to pull, and asks.
+    act(() => void usePullStrategyPromptStore.getState().ask('/Users/ana/code/ads-api'))
+
+    // Escape leaves the dialog, not the switcher, and Enter reaches the dialog's button.
+    press(input, 'Escape')
+    expect(useProjectSwitcherStore.getState().isOpen).toBe(true)
+    expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true)
+    expect(screen.getByTestId('project-switcher-create-progress')).toBeInTheDocument()
+
+    // Answered: the keys are the switcher's again.
+    act(() => usePullStrategyPromptStore.getState().answer(true))
+    expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(false)
+    press(input, 'Escape')
+    expect(useProjectSwitcherStore.getState().isOpen).toBe(false)
     await create.finish('conn-1')
   })
 

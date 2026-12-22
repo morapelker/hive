@@ -58,7 +58,31 @@ vi.mock('@/stores/useConnectionStore', () => ({
   useConnectionStore: { getState: () => connectionState }
 }))
 
-import { autoPinForBoardPrompt, resolveAutoPinMode } from './auto-pin'
+const followup = vi.hoisted(() => ({
+  getBySession: vi.fn(
+    async (_sessionId: string): Promise<{ project_id: string; archived_at: string | null }[]> => []
+  ),
+  getSessionById: vi.fn(
+    (_sessionId: string): { worktree_id: string | null; connection_id: string | null } | null =>
+      null
+  ),
+  getSessionFromDb: vi.fn(
+    async (
+      _sessionId: string
+    ): Promise<{ worktree_id: string | null; connection_id: string | null } | null> => null
+  )
+}))
+vi.mock('@/api/kanban-api', () => ({
+  kanbanApi: { ticket: { getBySession: followup.getBySession } }
+}))
+vi.mock('@/api/db-api', () => ({
+  dbApi: { session: { get: followup.getSessionFromDb } }
+}))
+vi.mock('@/stores/useSessionStore', () => ({
+  useSessionStore: { getState: () => ({ getSessionById: followup.getSessionById }) }
+}))
+
+import { autoPinForBoardPrompt, autoPinForSessionFollowup, resolveAutoPinMode } from './auto-pin'
 
 const CONN_PROJECT = 'conn-project-1'
 const GIT_PROJECT = 'git-project-1'
@@ -83,6 +107,9 @@ beforeEach(() => {
     { id: 'base-1', saved_project_id: CONN_PROJECT, is_base: 1 },
     { id: 'adhoc', saved_project_id: null, is_base: 0 }
   ]
+  followup.getBySession.mockResolvedValue([])
+  followup.getSessionById.mockReturnValue(null)
+  followup.getSessionFromDb.mockResolvedValue(null)
 })
 
 describe('resolveAutoPinMode', () => {
@@ -314,6 +341,143 @@ describe('autoPinForBoardPrompt — resilience', () => {
 
     await expect(autoPinForBoardPrompt({ projectId: CONN_PROJECT })).resolves.toBeUndefined()
     expect(errorSpy).toHaveBeenCalled()
+    errorSpy.mockRestore()
+  })
+})
+
+describe('autoPinForSessionFollowup', () => {
+  const ticketOf = (
+    projectId: string,
+    archivedAt: string | null = null
+  ): { project_id: string; archived_at: string | null } => ({
+    project_id: projectId,
+    archived_at: archivedAt
+  })
+
+  it("'off': pins nothing and reads nothing", async () => {
+    settingsState.autoPinOnBoardPrompt = 'off'
+    followup.getBySession.mockResolvedValue([ticketOf(GIT_PROJECT)])
+
+    await autoPinForSessionFollowup('session-1')
+
+    expect(followup.getBySession).not.toHaveBeenCalled()
+    expect(pinnedState.pinWorktree).not.toHaveBeenCalled()
+  })
+
+  it("'root-branch': pins the base worktree of the ticket's project", async () => {
+    followup.getBySession.mockResolvedValue([ticketOf(GIT_PROJECT)])
+    followup.getSessionById.mockReturnValue({ worktree_id: 'wt-feature', connection_id: null })
+
+    await autoPinForSessionFollowup('session-1')
+
+    expect(followup.getBySession).toHaveBeenCalledWith('session-1')
+    expect(pinnedState.pinWorktree).toHaveBeenCalledTimes(1)
+    expect(pinnedState.pinWorktree).toHaveBeenCalledWith('wt-default')
+  })
+
+  it("'current-branch': pins the worktree the session runs on", async () => {
+    settingsState.autoPinOnBoardPrompt = 'current-branch'
+    followup.getBySession.mockResolvedValue([ticketOf(GIT_PROJECT)])
+    followup.getSessionById.mockReturnValue({ worktree_id: 'wt-feature', connection_id: null })
+
+    await autoPinForSessionFollowup('session-1')
+
+    expect(pinnedState.pinWorktree).toHaveBeenCalledTimes(1)
+    expect(pinnedState.pinWorktree).toHaveBeenCalledWith('wt-feature')
+  })
+
+  it("'current-branch': reads a session the store does not hold from the database", async () => {
+    settingsState.autoPinOnBoardPrompt = 'current-branch'
+    followup.getBySession.mockResolvedValue([ticketOf(GIT_PROJECT)])
+    followup.getSessionFromDb.mockResolvedValue({ worktree_id: 'wt-feature', connection_id: null })
+
+    await autoPinForSessionFollowup('session-1')
+
+    expect(followup.getSessionFromDb).toHaveBeenCalledWith('session-1')
+    expect(pinnedState.pinWorktree).toHaveBeenCalledWith('wt-feature')
+  })
+
+  it("'current-branch': pins the instance a connection project's session runs on", async () => {
+    settingsState.autoPinOnBoardPrompt = 'current-branch'
+    followup.getBySession.mockResolvedValue([ticketOf(CONN_PROJECT)])
+    followup.getSessionById.mockReturnValue({ worktree_id: null, connection_id: 'inst-1' })
+
+    await autoPinForSessionFollowup('session-1')
+
+    expect(pinnedState.pinConnection).toHaveBeenCalledWith('inst-1')
+    expect(pinnedState.pinWorktree).not.toHaveBeenCalled()
+  })
+
+  it("connection project, 'root-branch': pins the base instance", async () => {
+    followup.getBySession.mockResolvedValue([ticketOf(CONN_PROJECT)])
+
+    await autoPinForSessionFollowup('session-1')
+
+    expect(pinnedState.pinConnection).toHaveBeenCalledWith('base-1')
+  })
+
+  it('org Force board mode pins the base worktree whatever the local setting', async () => {
+    settingsState.autoPinOnBoardPrompt = 'off'
+    forceBoardMode.value = true
+    followup.getBySession.mockResolvedValue([ticketOf(GIT_PROJECT)])
+
+    await autoPinForSessionFollowup('session-1')
+
+    expect(pinnedState.pinWorktree).toHaveBeenCalledWith('wt-default')
+  })
+
+  it('pins nothing for a session with no ticket', async () => {
+    await autoPinForSessionFollowup('session-1')
+
+    expect(pinnedState.pinWorktree).not.toHaveBeenCalled()
+    expect(pinnedState.pinConnection).not.toHaveBeenCalled()
+  })
+
+  it('pins nothing for a session whose only ticket is archived', async () => {
+    followup.getBySession.mockResolvedValue([ticketOf(GIT_PROJECT, '2026-12-01T00:00:00.000Z')])
+
+    await autoPinForSessionFollowup('session-1')
+
+    expect(pinnedState.pinWorktree).not.toHaveBeenCalled()
+  })
+
+  it('leaves an already pinned project alone', async () => {
+    pinnedState.pinnedWorktreeIds = new Set(['wt-default'])
+    followup.getBySession.mockResolvedValue([ticketOf(GIT_PROJECT)])
+
+    await autoPinForSessionFollowup('session-1')
+
+    expect(pinnedState.pinWorktree).not.toHaveBeenCalled()
+  })
+
+  it('pins once when the same follow-up is announced twice', async () => {
+    followup.getBySession.mockResolvedValue([ticketOf(GIT_PROJECT)])
+
+    await Promise.all([
+      autoPinForSessionFollowup('session-1'),
+      autoPinForSessionFollowup('session-1')
+    ])
+
+    expect(followup.getBySession).toHaveBeenCalledTimes(1)
+    expect(pinnedState.pinWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('pins again for a later follow-up (the project was unpinned in between)', async () => {
+    followup.getBySession.mockResolvedValue([ticketOf(GIT_PROJECT)])
+
+    await autoPinForSessionFollowup('session-1')
+    await autoPinForSessionFollowup('session-1')
+
+    expect(pinnedState.pinWorktree).toHaveBeenCalledTimes(2)
+  })
+
+  it('never throws (a failed ticket lookup is swallowed)', async () => {
+    followup.getBySession.mockRejectedValueOnce(new Error('boom'))
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await expect(autoPinForSessionFollowup('session-1')).resolves.toBeUndefined()
+    expect(errorSpy).toHaveBeenCalled()
+    expect(pinnedState.pinWorktree).not.toHaveBeenCalled()
     errorSpy.mockRestore()
   })
 })

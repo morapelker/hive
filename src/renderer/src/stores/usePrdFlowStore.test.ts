@@ -43,6 +43,7 @@ function makeFlow(overrides: Partial<PrdFlow> = {}): PrdFlow {
     prompt: 'i want a code mode for the composer',
     research: true,
     clarify: true,
+    tasksSuffix: '',
     launch: LAUNCH,
     checkout: { kind: 'worktree', worktreeId: 'wt-main' },
     cwd: '/repo/shop',
@@ -251,6 +252,16 @@ describe('the form', () => {
     expect(store().launchPref).toBeNull()
   })
 
+  it('remembers a tasks prompt suffix without the space around it, and forgets it for an empty one', () => {
+    expect(store().tasksSuffixPref).toBe('')
+
+    store().setTasksSuffixPref('  name the tasks using letters\n')
+    expect(store().tasksSuffixPref).toBe('name the tasks using letters')
+
+    store().setTasksSuffixPref('   ')
+    expect(store().tasksSuffixPref).toBe('')
+  })
+
   it('touches no flow when it opens, closes or remembers a model', () => {
     const flow = makeFlow()
     store().putFlow(flow)
@@ -273,7 +284,7 @@ describe('what the next window finds', () => {
     store().openDialog('project-1')
 
     expect(stored()).toEqual({
-      state: { flows: { 'ticket-1': flow }, drafts: {}, launchPref: LAUNCH },
+      state: { flows: { 'ticket-1': flow }, drafts: {}, launchPref: LAUNCH, tasksSuffixPref: '' },
       version: 1
     })
 
@@ -325,6 +336,21 @@ describe('what the next window finds', () => {
     // And it goes on from there.
     expect(store().patchFlow('ticket-1', { stage: 'creating_run' })?.stage).toBe('creating_run')
     expect(prdFlowOfTicket('ticket-2')).toEqual(stuck)
+  })
+
+  it('reads the remembered tasks prompt suffix back, and the suffix of every flow', async () => {
+    const flow = makeFlow({ tasksSuffix: 'name the tasks using letters' })
+    store().putFlow(flow)
+    store().setTasksSuffixPref('name the tasks using letters')
+    const written = localStorage.getItem(STORAGE_KEY) as string
+
+    usePrdFlowStore.setState(initialState, true)
+    expect(store().tasksSuffixPref).toBe('')
+    localStorage.setItem(STORAGE_KEY, written)
+    await usePrdFlowStore.persist.rehydrate()
+
+    expect(store().tasksSuffixPref).toBe('name the tasks using letters')
+    expect(store().flows).toEqual({ 'ticket-1': flow })
   })
 
   it('does not reopen a form that was open when the window went away', async () => {
@@ -448,6 +474,30 @@ describe('what the next window finds when localStorage holds something else', ()
 
     expect(store().flows).toEqual({ 'ticket-1': flow })
     expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, unknown]>([
+    ['stored without one, by a build from before the suffix', undefined],
+    ['whose suffix is not text', 7]
+  ])('keeps a flow %s: it adds nothing to the tasks prompt', async (_case, tasksSuffix) => {
+    await reopenWith({ flows: { 'ticket-1': flowWith('tasksSuffix', tasksSuffix) }, launchPref: null })
+
+    expect(store().flows).toEqual({ 'ticket-1': makeFlow() })
+    expect(store().flows['ticket-1'].tasksSuffix).toBe('')
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, unknown]>([
+    ['nothing, as an older build stored', undefined],
+    ['a number', 3],
+    ['a list', ['name the tasks using letters']]
+  ])('takes a remembered suffix that is %s for none', async (_case, tasksSuffixPref) => {
+    const flow = makeFlow()
+
+    await reopenWith({ flows: { 'ticket-1': flow }, launchPref: null, tasksSuffixPref })
+
+    expect(store().tasksSuffixPref).toBe('')
+    expect(store().flows).toEqual({ 'ticket-1': flow })
   })
 
   it('says once how many entries it left out, however many there were', async () => {
@@ -636,6 +686,7 @@ describe('the drafts saved for later', () => {
       prompt: 'i want a code mode for the composer',
       research: true,
       clarify: false,
+      tasksSuffix: '',
       launch: LAUNCH,
       createdAt: 1_795_000_000_000,
       updatedAt: 1_795_000_000_000,
@@ -750,6 +801,26 @@ describe('the drafts saved for later', () => {
     await usePrdFlowStore.persist.rehydrate()
 
     expect(store().drafts).toEqual({ 'ticket-1': draft })
+  })
+
+  it('keeps the suffix of a draft, and gives none to a draft an older build stored without one', async () => {
+    const withSuffix = makeDraft({ tasksSuffix: 'name the tasks using letters' })
+    const older: Record<string, unknown> = { ...makeDraft({ ticketId: 'ticket-2' }) }
+    delete older.tasksSuffix
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        state: { flows: {}, drafts: { 'ticket-1': withSuffix, 'ticket-2': older }, launchPref: null },
+        version: 1
+      })
+    )
+
+    await usePrdFlowStore.persist.rehydrate()
+
+    expect(store().drafts).toEqual({
+      'ticket-1': withSuffix,
+      'ticket-2': makeDraft({ ticketId: 'ticket-2', tasksSuffix: '' })
+    })
   })
 
   it('starts with no drafts when an older build stored none', async () => {

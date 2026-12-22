@@ -77,6 +77,24 @@ describe('PrdFlowDriver: from the PRD to the tasks prompt', () => {
       expect(world.notices).toEqual([])
     })
 
+    it("ends the tasks prompt with the person's suffix when the flow has one", async () => {
+      const world = createWorld({ flow: { tasksSuffix: 'name the tasks using letters' } })
+      world.writeFile(PRD_PATH)
+      start(world)
+
+      world.endTurn()
+      await settle()
+
+      expect(world.prompts()).toEqual([
+        buildTasksPrompt({
+          prefix: PREFIX,
+          prdPath: PRD_PATH,
+          suffix: 'name the tasks using letters'
+        })
+      ])
+      expect(world.prompts()[0].endsWith('\n\nname the tasks using letters')).toBe(true)
+    })
+
     it('starts the tasks stage with its counts fresh, whatever the PRD took', async () => {
       const world = createWorld({ flow: { reprompts: 1, resumes: 2 } })
       world.writeFile(PRD_PATH)

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ProviderUsageBlock, UsageAccountRow } from './UsageIndicator'
-import { autoSwitchIneligibilityReason } from '@/lib/auto-switch-score'
+import { autoSwitchIneligibilityReason, uniformThresholds } from '@/lib/auto-switch-score'
 import { useAccountStore, useUsageStore } from '@/stores'
 import { useAccountScheduleStore } from '@/stores/useAccountScheduleStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -686,8 +686,10 @@ describe('autoSwitchIneligibilityReason', () => {
       five_hour: { utilization: 20, resets_at: inOneHour() },
       seven_day: { utilization: 80, resets_at: inOneDay() }
     }
-    expect(autoSwitchIneligibilityReason({ ...base, usage }, 80, now)).toMatch(/At 80%/)
-    expect(autoSwitchIneligibilityReason({ ...base, usage }, 81, now)).toBeNull()
+    expect(autoSwitchIneligibilityReason({ ...base, usage }, uniformThresholds(80), now)).toMatch(
+      /At 80%/
+    )
+    expect(autoSwitchIneligibilityReason({ ...base, usage }, uniformThresholds(81), now)).toBeNull()
   })
 
   it('ignores windows whose reset time has already passed', () => {
@@ -695,7 +697,7 @@ describe('autoSwitchIneligibilityReason', () => {
       five_hour: { utilization: 99, resets_at: oneHourAgo() },
       seven_day: { utilization: 10, resets_at: inOneDay() }
     }
-    expect(autoSwitchIneligibilityReason({ ...base, usage }, 80, now)).toBeNull()
+    expect(autoSwitchIneligibilityReason({ ...base, usage }, uniformThresholds(80), now)).toBeNull()
   })
 
   it('never flags the active account, and does not flag unknown usage', () => {
@@ -704,17 +706,27 @@ describe('autoSwitchIneligibilityReason', () => {
       seven_day: { utilization: 10, resets_at: inOneDay() }
     }
     expect(
-      autoSwitchIneligibilityReason({ ...base, usage, isActive: true }, 80, now)
+      autoSwitchIneligibilityReason({ ...base, usage, isActive: true }, uniformThresholds(80), now)
     ).toBeNull()
-    expect(autoSwitchIneligibilityReason({ ...base, usage: null }, 80, now)).toBeNull()
+    expect(
+      autoSwitchIneligibilityReason({ ...base, usage: null }, uniformThresholds(80), now)
+    ).toBeNull()
   })
 
   it('flags stale and errored accounts', () => {
     expect(
-      autoSwitchIneligibilityReason({ ...base, usage: null, status: 'stale' }, 80, now)
+      autoSwitchIneligibilityReason(
+        { ...base, usage: null, status: 'stale' },
+        uniformThresholds(80),
+        now
+      )
     ).toMatch(/expired/i)
     expect(
-      autoSwitchIneligibilityReason({ ...base, usage: null, status: 'error' }, 80, now)
+      autoSwitchIneligibilityReason(
+        { ...base, usage: null, status: 'error' },
+        uniformThresholds(80),
+        now
+      )
     ).toMatch(/refresh failed/i)
   })
 })

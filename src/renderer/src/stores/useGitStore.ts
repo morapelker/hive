@@ -2,6 +2,10 @@ import { create } from 'zustand'
 import { detectForge, type GitForge } from '@shared/git-forge'
 import { useWorktreeStore } from './useWorktreeStore'
 import { useKanbanStore } from './useKanbanStore'
+import { useSettingsStore } from './useSettingsStore'
+import { usePullStrategyPromptStore } from './usePullStrategyPromptStore'
+import { usePulledChangesStore } from './usePulledChangesStore'
+import type { GitPullSummary } from '@shared/git-pull-summary'
 import { dbApi } from '@/api/db-api'
 import { gitApi } from '@/api/git-api'
 import { kanbanApi } from '@/api/kanban-api'
@@ -17,6 +21,11 @@ const pendingForcedFileStatusLoads = new Map<string, Promise<void>>()
 const pendingForcedBranchInfoLoads = new Map<string, Promise<void>>()
 const lastFileStatusLoad = new Map<string, number>()
 const lastBranchInfoLoad = new Map<string, number>()
+/**
+ * Pulls under way. Several can run at once (a ticket's base-branch pull
+ * covers every repository of a connection): `isPulling` holds until the last of them has ended.
+ */
+let pullsInFlight = 0
 const LOAD_TTL_MS = 2500
 
 // Git status types matching main process
@@ -156,12 +165,26 @@ interface GitStoreState {
     branch?: string,
     force?: boolean
   ) => Promise<{ success: boolean; error?: string }>
+  /**
+   * Pulls, and sees a repository through its missing pull strategy: when git refuses for want
+   * of one, the pull-setup dialog offers to set it (`git config pull.rebase false`) and the
+   * pull is made again, or it is set without asking when that choice was remembered.
+   * `cancelled`: the user left the dialog, so the failure needs no telling.
+   * `summary`: what the pull brought in, which the Changes panel then lists as the
+   * "After a pull" setting says (usePulledChangesStore).
+   */
   pull: (
     worktreePath: string,
     remote?: string,
     branch?: string,
     rebase?: boolean
-  ) => Promise<{ success: boolean; error?: string }>
+  ) => Promise<{
+    success: boolean
+    updated?: boolean
+    error?: string
+    cancelled?: boolean
+    summary?: GitPullSummary
+  }>
 }
 
 export const useGitStore = create<GitStoreState>()((set, get) => ({
@@ -781,10 +804,24 @@ export const useGitStore = create<GitStoreState>()((set, get) => ({
 
   // Pull from remote
   pull: async (worktreePath: string, remote?: string, branch?: string, rebase?: boolean) => {
+    pullsInFlight += 1
     set({ isPulling: true, error: null })
     try {
-      const result = await gitApi.pull(worktreePath, remote, branch, rebase)
+      let result: Awaited<ReturnType<typeof gitApi.pull>> & { cancelled?: boolean } =
+        await gitApi.pull(
+          worktreePath,
+          remote,
+          branch,
+          rebase,
+          useSettingsStore.getState().autoConfigurePullStrategy
+        )
+      if (!result.success && result.needsPullStrategy) {
+        const configure = await usePullStrategyPromptStore.getState().ask(worktreePath)
+        if (!configure) return { ...result, cancelled: true }
+        result = await gitApi.pull(worktreePath, remote, branch, rebase, true)
+      }
       if (result.success) {
+        if (result.summary) usePulledChangesStore.getState().record(worktreePath, result.summary)
         // Refresh statuses after pull (wrapped so failure doesn't block pull success)
         try {
           await get().refreshStatuses(worktreePath)
@@ -798,7 +835,9 @@ export const useGitStore = create<GitStoreState>()((set, get) => ({
       set({ error: errMessage })
       return { success: false, error: errMessage }
     } finally {
-      set({ isPulling: false })
+      // Not the first to end of several: the others are still pulling
+      pullsInFlight = Math.max(0, pullsInFlight - 1)
+      if (pullsInFlight === 0) set({ isPulling: false })
     }
   }
 }))

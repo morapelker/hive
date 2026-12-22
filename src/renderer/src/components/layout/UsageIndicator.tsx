@@ -10,6 +10,7 @@ import {
   normalizeUsage
 } from '@/stores'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { selectQueuedSignInRunning, useSignInQueueStore } from '@/stores/useSignInQueueStore'
 import { LIVE_USAGE_FRESH_MS } from '@/stores/useUsageStore'
 import { useTimerTickStore } from '@/stores/useTimerTickStore'
 import { nextUsageRefreshAt } from '@/hooks/useAccountScheduleRunner'
@@ -19,8 +20,16 @@ import { fetchHiveAccountMembers, isHiveTelemetryEnabled } from '@/api/hive-ente
 import { MemberAvatarStack, type AccountMemberInfo } from './MemberAvatarStack'
 import { cn } from '@/lib/utils'
 import { Loader2, RefreshCw, Shuffle, Timer } from 'lucide-react'
-import { isExcludedFromAutoSwitch, useAccountScheduleStore } from '@/stores/useAccountScheduleStore'
-import { autoSwitchIneligibilityReason, isFableWindow } from '@/lib/auto-switch-score'
+import {
+  isExcludedFromAutoSwitch,
+  useAccountScheduleStore,
+  useAutoSwitchThresholds
+} from '@/stores/useAccountScheduleStore'
+import {
+  autoSwitchIneligibilityReason,
+  describeAutoSwitchThresholds,
+  isFableWindow
+} from '@/lib/auto-switch-score'
 import { sessionEndingSoonLabel, staleAccountNotice } from '@/lib/account-session'
 import { compareByResetTime } from '@/lib/usage-reset-order'
 import {
@@ -677,10 +686,10 @@ function ProviderUsagePopoverBody({ provider }: { provider: UsageProvider }): Re
   )
   const startLogin = useLoginStore((s) => s.startLogin)
   const isLoginActive = useLoginStore((s) => s.activeLogin !== null)
-  const autoSwitchThreshold = useAccountScheduleStore(
-    (s) => s.autoSwitch[provider]?.thresholdPercent
-  )
-  const autoSwitchArmed = autoSwitchThreshold !== undefined
+  // One sign-in slot for the whole app: "Sign in again" waits while the sign-in queue is at work
+  const queuedSignInRunning = useSignInQueueStore(selectQueuedSignInRunning)
+  const autoSwitchThresholds = useAutoSwitchThresholds(provider)
+  const autoSwitchArmed = autoSwitchThresholds !== undefined
   const autoSwitchExcluded = useAccountScheduleStore((s) => s.autoSwitchExcluded)
   const ignoreFable = useSettingsStore((s) => s.ignoreFableForAutoSwitch)
   const telemetryEnabled = useSettingsStore((s) => isHiveTelemetryEnabled(s))
@@ -738,7 +747,7 @@ function ProviderUsagePopoverBody({ provider }: { provider: UsageProvider }): Re
       row.id,
       autoSwitchIneligibilityReason(
         row,
-        autoSwitchThreshold,
+        autoSwitchThresholds,
         nowMs,
         ignoreFable,
         isExcludedFromAutoSwitch(autoSwitchExcluded, provider, row.email)
@@ -807,7 +816,7 @@ function ProviderUsagePopoverBody({ provider }: { provider: UsageProvider }): Re
             row={row}
             provider={provider}
             isSwitching={switchingAccountIds.has(row.id)}
-            isLoginActive={isLoginActive}
+            isLoginActive={isLoginActive || queuedSignInRunning}
             highlightActive={highlightActive}
             onSwitch={() => switchAccount(row.id)}
             onRefresh={
@@ -891,9 +900,7 @@ export function ProviderUsageBlock({
   )
   const fetchEmail = useAccountStore((s) => s.fetchEmail)
   const hasPendingSchedule = useAccountScheduleStore((s) => s.schedules[provider] !== undefined)
-  const autoSwitchThreshold = useAccountScheduleStore(
-    (s) => s.autoSwitch[provider]?.thresholdPercent
-  )
+  const autoSwitchThresholds = useAutoSwitchThresholds(provider)
   const ignoreFable = useSettingsStore((s) => s.ignoreFableForAutoSwitch)
 
   // Which provider the popover shows. The bottom toggle can point it at a
@@ -991,12 +998,12 @@ export function ProviderUsageBlock({
                 )}
               />
             </button>
-            {autoSwitchThreshold !== undefined ? (
+            {autoSwitchThresholds !== undefined ? (
               <Shuffle
                 className="h-2.5 w-2.5 shrink-0 text-amber-500"
                 aria-label="Auto-switch armed"
               >
-                <title>{`Auto-switching accounts at ${autoSwitchThreshold}% usage`}</title>
+                <title>{`Auto-switching accounts at ${describeAutoSwitchThresholds(autoSwitchThresholds)} usage`}</title>
               </Shuffle>
             ) : hasPendingSchedule ? (
               <Timer

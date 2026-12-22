@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TicketCreateModal } from './TicketCreateModal'
+import { useConnectionStore } from '@/stores/useConnectionStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { usePinnedStore } from '@/stores/usePinnedStore'
 import { useKanbanStore } from '@/stores/useKanbanStore'
@@ -29,6 +30,15 @@ const makeProject = (id: string, name: string): Project => ({
   last_accessed_at: now
 })
 
+// A connection as the sidebar selection reads it: only its id and the project it is an instance of
+const makeConnection = (id: string, savedProjectId: string | null): never =>
+  ({ id, saved_project_id: savedProjectId, members: [] }) as never
+
+const resetSidebarSelection = (): void => {
+  useProjectStore.setState({ selectedProjectId: null })
+  useConnectionStore.setState({ connections: [], selectedConnectionId: null })
+}
+
 const getSelect = (): HTMLSelectElement =>
   screen.getByTestId('ticket-create-modal').querySelector('select') as HTMLSelectElement
 
@@ -39,6 +49,7 @@ describe('TicketCreateModal pinned board default project', () => {
     })
     usePinnedStore.setState({ pinnedProjectIds: new Set(['project-1', 'project-2']) })
     useKanbanStore.setState({ pinnedBoardLastCreateProjectId: null })
+    resetSidebarSelection()
   })
 
   afterEach(() => {
@@ -47,6 +58,7 @@ describe('TicketCreateModal pinned board default project', () => {
     useProjectStore.setState({ projects: [] })
     usePinnedStore.setState({ pinnedProjectIds: new Set() })
     useKanbanStore.setState({ pinnedBoardLastCreateProjectId: null })
+    resetSidebarSelection()
   })
 
   it('defaults to the first pinned project when nothing was created before', () => {
@@ -64,6 +76,77 @@ describe('TicketCreateModal pinned board default project', () => {
     useKanbanStore.setState({ pinnedBoardLastCreateProjectId: 'project-gone' })
     render(<TicketCreateModal open onOpenChange={() => {}} projectId="" isPinnedMode />)
     expect(getSelect().value).toBe('project-1')
+  })
+
+  it('defaults to the project selected in the sidebar', () => {
+    useProjectStore.setState({ selectedProjectId: 'project-2' })
+    render(<TicketCreateModal open onOpenChange={() => {}} projectId="" isPinnedMode />)
+    expect(getSelect().value).toBe('project-2')
+  })
+
+  it('prefers the project selected in the sidebar over the last created one', () => {
+    useProjectStore.setState({ selectedProjectId: 'project-1' })
+    useKanbanStore.setState({ pinnedBoardLastCreateProjectId: 'project-2' })
+    render(<TicketCreateModal open onOpenChange={() => {}} projectId="" isPinnedMode />)
+    expect(getSelect().value).toBe('project-1')
+  })
+
+  it('follows the sidebar selection each time the modal opens', () => {
+    useProjectStore.setState({ selectedProjectId: 'project-2' })
+    const { rerender } = render(
+      <TicketCreateModal open onOpenChange={() => {}} projectId="" isPinnedMode />
+    )
+    expect(getSelect().value).toBe('project-2')
+
+    rerender(<TicketCreateModal open={false} onOpenChange={() => {}} projectId="" isPinnedMode />)
+    act(() => useProjectStore.setState({ selectedProjectId: 'project-1' }))
+    rerender(<TicketCreateModal open onOpenChange={() => {}} projectId="" isPinnedMode />)
+    expect(getSelect().value).toBe('project-1')
+  })
+
+  it('ignores a sidebar project that is not pinned', () => {
+    useProjectStore.setState({
+      projects: [
+        makeProject('project-1', 'Alpha'),
+        makeProject('project-2', 'Beta'),
+        makeProject('project-3', 'Gamma')
+      ],
+      selectedProjectId: 'project-3'
+    })
+    useKanbanStore.setState({ pinnedBoardLastCreateProjectId: 'project-2' })
+    render(<TicketCreateModal open onOpenChange={() => {}} projectId="" isPinnedMode />)
+    expect(getSelect().value).toBe('project-2')
+  })
+
+  it('reads a selected connection as the connection project it is an instance of', () => {
+    // The project selected before the connection is not what the sidebar shows any more
+    useProjectStore.setState({ selectedProjectId: 'project-1' })
+    useConnectionStore.setState({
+      connections: [makeConnection('connection-1', 'project-2')],
+      selectedConnectionId: 'connection-1'
+    })
+    render(<TicketCreateModal open onOpenChange={() => {}} projectId="" isPinnedMode />)
+    expect(getSelect().value).toBe('project-2')
+  })
+
+  it('has no sidebar project while a connection that is no project is selected', () => {
+    useProjectStore.setState({ selectedProjectId: 'project-1' })
+    useKanbanStore.setState({ pinnedBoardLastCreateProjectId: 'project-2' })
+    useConnectionStore.setState({
+      connections: [makeConnection('connection-1', null)],
+      selectedConnectionId: 'connection-1'
+    })
+    render(<TicketCreateModal open onOpenChange={() => {}} projectId="" isPinnedMode />)
+    expect(getSelect().value).toBe('project-2')
+  })
+
+  it('closes without asking when the default came from the sidebar', () => {
+    useProjectStore.setState({ selectedProjectId: 'project-2' })
+    const onOpenChange = vi.fn()
+    render(<TicketCreateModal open onOpenChange={onOpenChange} projectId="" isPinnedMode />)
+
+    fireEvent.click(screen.getByTestId('ticket-cancel-btn'))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it('remembers the selected project after a successful create', async () => {
