@@ -37,6 +37,7 @@ import {
 } from '@/stores/store-coordination'
 import { dbApi } from '@/api/db-api'
 import { opencodeApi } from '@/api/opencode-api'
+import { buildQueuedMessageParts } from '@/lib/file-attachment-utils'
 import { connectionApi } from '@/api/connection-api'
 import { worktreeApi } from '@/api/worktree-api'
 import { maybeExtractJsonTitle } from '@shared/title-utils'
@@ -765,9 +766,11 @@ export function useOpenCodeGlobalListener(): void {
           if (context.opencodeSessionId.startsWith('pending::')) return false
 
           const result = unwrapEnvelope(
-            await opencodeApi.prompt(context.worktreePath, context.opencodeSessionId, [
-              { type: 'text', text: message }
-            ])
+            await opencodeApi.prompt(
+              context.worktreePath,
+              context.opencodeSessionId,
+              buildQueuedMessageParts(message)
+            )
           )
 
           return result.success

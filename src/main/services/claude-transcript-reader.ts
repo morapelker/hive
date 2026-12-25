@@ -158,6 +158,30 @@ interface ClaudeJsonlEntry {
     model?: unknown
   }
   isSidechain?: boolean
+  /** Written by the CLI itself, not typed by the user */
+  isMeta?: boolean
+}
+
+const IMAGE_SOURCE_NOTE_RE = /^\[Image: source: [^\]]*\]$/
+
+/**
+ * After a message with an image, the CLI writes a note saying where it saved
+ * the image ("[Image: source: /tmp/.../images/1.png]") as its own user entry.
+ * The image is already shown with the message, so the note is not.
+ */
+function isImageSourceNote(entry: ClaudeJsonlEntry): boolean {
+  if (entry.type !== 'user' || entry.isMeta !== true) return false
+  const content = entry.message?.content
+  const texts =
+    typeof content === 'string'
+      ? [content]
+      : Array.isArray(content)
+        ? content.map((block) => (block.type === 'text' ? block.text : undefined))
+        : []
+  return (
+    texts.length > 0 &&
+    texts.every((text) => typeof text === 'string' && IMAGE_SOURCE_NOTE_RE.test(text.trim()))
+  )
 }
 
 function extractTextFromContent(content: ClaudeContentBlock[] | string | undefined): string {
@@ -211,14 +235,37 @@ function translateContentBlock(
     case 'tool_result':
       return null
 
+    case 'image':
+    case 'document':
+      return translateAttachmentBlock(block)
+
     default:
       return null
+  }
+}
+
+/**
+ * An image or PDF the user attached, as a file part with a data URL (the shape
+ * Hive sends and the renderer draws). The transcript does not keep the file's
+ * name, so it gets a generic one.
+ */
+function translateAttachmentBlock(block: ClaudeContentBlock): Record<string, unknown> | null {
+  const source = block.source as { type?: string; media_type?: string; data?: string } | undefined
+  if (source?.type !== 'base64' || !source.media_type || !source.data) return null
+  const mime = source.media_type
+  const extension = mime.split('/')[1]?.split('+')[0] || 'bin'
+  return {
+    type: 'file',
+    mime,
+    url: `data:${mime};base64,${source.data}`,
+    filename: `${block.type === 'image' ? 'image' : 'document'}.${extension}`
   }
 }
 
 function translateEntry(entry: ClaudeJsonlEntry, index: number): Record<string, unknown> | null {
   if (entry.type !== 'user' && entry.type !== 'assistant') return null
   if (entry.isSidechain === true) return null
+  if (isImageSourceNote(entry)) return null
 
   const content = Array.isArray(entry.message?.content) ? entry.message.content : []
   const parts = content

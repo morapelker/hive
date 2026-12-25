@@ -75,10 +75,43 @@ export const buildMessageParts = (attachments: Attachment[], promptText: string,
     parts.push({ type: 'text', text: diffXml })
   }
 
-  // Final text part
-  parts.push({ type: 'text', text: promptText })
+  // Final text part (left out for an attachment-only message, unless nothing else is sent)
+  if (promptText || parts.length === 0) {
+    parts.push({ type: 'text', text: promptText })
+  }
 
   return parts
+}
+
+const QUEUED_DATA_ATTACHMENT_RE =
+  /<data-attachment\s+mime="([^"]*)"\s+name="([^"]*)">([\s\S]*?)<\/data-attachment>/g
+
+const unescapeXmlAttr = (s: string): string =>
+  s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+
+/**
+ * The follow-up queue holds strings. A message queued with attachments is
+ * stored as its display content (see buildDisplayContent), so the queued
+ * bubble can show the attachments. This turns that string back into the
+ * parts to send: images and PDFs become file parts again, and the rest
+ * (file paths, tickets, the text) stays text, as buildMessageParts sends it.
+ * A plain string comes back as a single text part.
+ */
+export const buildQueuedMessageParts = (message: string): MessagePart[] => {
+  const files: MessagePart[] = []
+  const text = message
+    .replace(QUEUED_DATA_ATTACHMENT_RE, (_match, mime: string, name: string, dataUrl: string) => {
+      files.push({
+        type: 'file',
+        mime: unescapeXmlAttr(mime),
+        url: dataUrl.trim(),
+        filename: unescapeXmlAttr(name)
+      })
+      return ''
+    })
+    .trim()
+  if (files.length === 0) return [{ type: 'text', text: message }]
+  return text ? [...files, { type: 'text', text }] : files
 }
 
 /**
